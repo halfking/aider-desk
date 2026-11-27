@@ -103,7 +103,7 @@ describe('context side generation', () => {
     expect(request.toolChoice).toEqual({ type: 'none' });
     expect(request.tools).toEqual([expect.objectContaining({ type: 'function', name: 'read_file', description: 'Read a file' })]);
     expect(request.prompt[0]).toMatchObject({ role: 'system', content: 'Normal agent system prompt' });
-    expect(request.prompt.at(-1)).toMatchObject({ role: 'user', content: [{ type: 'text', text: 'Review the goal' }] });
+    expect(request.prompt.at(-1)).toMatchObject({ role: 'user', content: [{ type: 'text', text: 'Existing evidence\n\nReview the goal' }] });
     expect(request.prompt.some((message) => JSON.stringify(message).includes('Existing evidence'))).toBe(true);
     expect(result.output).toBe('{"verdict":"ok"}');
     expect(result.usage.inputTokenDetails).toEqual({ noCacheTokens: 20, cacheReadTokens: 80, cacheWriteTokens: undefined });
@@ -201,4 +201,18 @@ describe('context side generation', () => {
     await expect(fixture.agent.generateTextFromContext(fixture.task, 'Review')).rejects.toThrow('Provider provider not found');
     expect(fixture.model.doGenerateCalls).toHaveLength(0);
   });
+});
+
+it('keeps log-only history out of the model request and targets reminders at the new user request', async () => {
+  const fixture = createFixture();
+  fixture.history.splice(0, fixture.history.length, { id: 'initial-log', role: 'log', level: 'info', content: 'Initialized' });
+  fixture.profile.includeRepoMap = false;
+  fixture.profile.includeContextFiles = false;
+  fixture.taskMock.getTaskDir.mockReturnValue('/project/worktree');
+  fixture.agent['prepareMessages'] = Agent.prototype['prepareMessages'];
+  await fixture.agent.generateTextFromContext(fixture.task, 'New request');
+  const prompt = fixture.model.doGenerateCalls[0].prompt;
+  expect(prompt.some((message) => JSON.stringify(message).includes('Initialized'))).toBe(false);
+  expect(JSON.stringify(prompt.at(-1))).toContain('/project/worktree');
+  expect(fixture.extensionManager.dispatchEvent).toHaveBeenCalledWith('onImportantReminders', expect.anything(), fixture.task.project, fixture.task);
 });

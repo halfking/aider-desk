@@ -15,6 +15,7 @@ import {
   EditFormat,
   EnvironmentVariable,
   GitSyncCommits,
+  GitCheckoutResult,
   FileEdit,
   InputHistoryData,
   LogData,
@@ -83,11 +84,12 @@ import {
   SkillDefinition,
   SkillsUpdatedData,
   ExtensionOperationResult,
+  TaskStateDefinition,
 } from '@common/types';
 
 export type ExtensionDisplayAPI = Pick<
   ApplicationAPI,
-  'getExtensionUIComponents' | 'getUIExtensionData' | 'executeUIExtensionAction' | 'onExtensionUIRefresh' | 'loadExtensionLibrary'
+  'getTaskStateDefinitions' | 'getExtensionUIComponents' | 'getUIExtensionData' | 'executeUIExtensionAction' | 'onExtensionUIRefresh' | 'loadExtensionLibrary'
 >;
 
 export type RendererProcessMemoryInfo = {
@@ -156,6 +158,7 @@ export interface ApplicationAPI {
   ) => Promise<{ oldContent: string; newContent: string }>;
   addFileToGit: (baseDir: string, taskId: string, filePath: string) => Promise<void>;
   restoreFile: (baseDir: string, taskId: string, filePath: string, previousPath?: string) => Promise<void>;
+  readImage: (baseDir: string, taskId: string, filePath: string) => Promise<string>;
   readFile: (baseDir: string, taskId: string, filePath: string) => Promise<string>;
   saveFile: (baseDir: string, taskId: string, filePath: string, content: string) => Promise<void>;
   generateCommitMessage: (baseDir: string, taskId: string, filePaths?: string[]) => Promise<string>;
@@ -188,7 +191,7 @@ export interface ApplicationAPI {
   reloadMcpServers: (projectDir?: string, force?: boolean) => Promise<void>;
   reloadMcpServer: (serverName: string, config: McpServerConfig) => Promise<McpTool[]>;
   getMcpOAuthStatus: (serverName: string, config?: McpServerConfig, projectDir?: string) => Promise<McpOAuthStatusData>;
-  startMcpOAuth: (serverName: string, config?: McpServerConfig, projectDir?: string) => Promise<string>;
+  startMcpOAuth: (serverName: string, config?: McpServerConfig, projectDir?: string, reopen?: boolean) => Promise<string>;
   disconnectMcpOAuth: (serverName: string, config?: McpServerConfig, projectDir?: string) => Promise<void>;
 
   // MCP server config operations (file-based, global + per-project)
@@ -205,6 +208,7 @@ export interface ApplicationAPI {
   uninstallExtension: (extensionId: string, projectDir?: string) => Promise<boolean>;
   updateExtension: (extensionId: string, repositoryUrl: string, projectDir?: string) => Promise<ExtensionOperationResult>;
   reloadExtension: (filePath: string, projectDir?: string) => Promise<boolean>;
+  getTaskStateDefinitions: (projectDir?: string) => Promise<TaskStateDefinition[]>;
   getExtensionUIComponents: (placement?: string, projectDir?: string, taskId?: string) => Promise<ExtensionUIComponent[]>;
   getUIExtensionData: (extensionId: string, componentId: string, projectDir?: string, taskId?: string) => Promise<unknown>;
   executeUIExtensionAction: (
@@ -232,7 +236,8 @@ export interface ApplicationAPI {
   deleteTask: (baseDir: string, id: string) => Promise<boolean>;
   duplicateTask: (baseDir: string, taskId: string) => Promise<TaskData>;
   forkTask: (baseDir: string, taskId: string, messageId: string) => Promise<TaskData>;
-  getTasks: (baseDir: string) => Promise<TaskData[]>;
+  forkTaskFromCheckpoint: (baseDir: string, taskId: string, checkpointId: string) => Promise<TaskData>;
+  getTasks: (baseDir: string, includeArchived?: boolean) => Promise<TaskData[]>;
   loadTask: (baseDir: string, taskId: string) => Promise<TaskStateData>;
   exportTaskToMarkdown: (baseDir: string, taskId: string, copyOnly?: boolean) => Promise<string | void>;
   getRecentProjects: () => Promise<string[]>;
@@ -247,7 +252,7 @@ export interface ApplicationAPI {
   compactConversation: (baseDir: string, taskId: string, mode: Mode, customInstructions?: string) => void;
   smartCompactConversation: (baseDir: string, taskId: string) => Promise<void>;
   handoffConversation: (baseDir: string, taskId: string, focus?: string) => Promise<void>;
-  undoContextChange: (baseDir: string, taskId: string) => Promise<boolean>;
+  undoContextChange: (baseDir: string, taskId: string, checkpointId?: string) => Promise<boolean>;
   runCodeChangeRequests: (baseDir: string, taskId: string, requests: ChangeRequestItem[], createNewTask?: boolean) => void;
   setZoomLevel: (level: number) => Promise<void>;
 
@@ -350,7 +355,14 @@ export interface ApplicationAPI {
   listGitBranches: (baseDir: string, taskId: string, includeRemote?: boolean) => Promise<BranchInfo[]>;
   getSyncCommits: (baseDir: string, taskId: string, targetBranch?: string) => Promise<GitSyncCommits>;
   createGitBranch: (baseDir: string, taskId: string, name: string, startPoint?: string, checkout?: boolean) => Promise<void>;
-  checkoutGitBranch: (baseDir: string, taskId: string, branch: string, createTracking?: boolean, takeOver?: boolean) => Promise<void>;
+  checkoutGitBranch: (
+    baseDir: string,
+    taskId: string,
+    branch: string,
+    createTracking?: boolean,
+    takeOver?: boolean,
+    smartCheckout?: boolean,
+  ) => Promise<GitCheckoutResult>;
   deleteGitBranch: (baseDir: string, taskId: string, branch: string, force?: boolean) => Promise<void>;
   mergeIntoCurrentBranch: (baseDir: string, taskId: string, branch: string) => Promise<{ conflictedFiles?: string[] }>;
   rebaseOntoBranch: (baseDir: string, taskId: string, branch: string) => Promise<{ conflictedFiles?: string[] }>;

@@ -36,11 +36,11 @@ const createMostRecentUpdatedAtResolver = (allTasks: TaskData[]): ((task: TaskDa
       return cache.get(task.id);
     }
     if (visiting.has(task.id)) {
-      return task.updatedAt;
+      return task.updatedAt || task.createdAt;
     }
 
     visiting.add(task.id);
-    let mostRecent = task.updatedAt;
+    let mostRecent = task.updatedAt || task.createdAt;
     for (const subtask of childrenByParentId.get(task.id) ?? []) {
       const subtaskMostRecent = resolve(subtask);
       if (subtaskMostRecent && (!mostRecent || subtaskMostRecent > mostRecent)) {
@@ -56,13 +56,19 @@ const createMostRecentUpdatedAtResolver = (allTasks: TaskData[]): ((task: TaskDa
   return resolve;
 };
 
-export const getSortedVisibleTasks = (tasks: TaskData[], selectedStates: Set<string>, showArchived: boolean = false, searchQuery: string = ''): TaskData[] => {
+export const getSortedVisibleTasks = (
+  tasks: TaskData[],
+  selectedStates: Set<string>,
+  showArchived: boolean = false,
+  searchQuery: string = '',
+  knownStates: ReadonlySet<string> = DEFAULT_TASK_STATES,
+): TaskData[] => {
   const filteredTasks = tasks
     .filter((task) => {
       if (task.archived && !showArchived) {
         return false;
       }
-      if (task.state && DEFAULT_TASK_STATES.has(task.state) && !selectedStates.has(task.state)) {
+      if (task.state && knownStates.has(task.state) && !selectedStates.has(task.state)) {
         return false;
       }
       return true;
@@ -72,7 +78,7 @@ export const getSortedVisibleTasks = (tasks: TaskData[], selectedStates: Set<str
         return true;
       }
       const searchText = searchQuery.toLowerCase();
-      return task.name.toLowerCase().includes(searchText);
+      return task.name.toLowerCase().includes(searchText) || task.id.toLowerCase().includes(searchText);
     });
 
   const tasksById = new Map<string, TaskData>();
@@ -149,8 +155,9 @@ export const flattenTasksForVirtualization = (
   selectedStates: Set<string>,
   showArchived: boolean = false,
   searchQuery: string = '',
+  knownStates: ReadonlySet<string> = DEFAULT_TASK_STATES,
 ): VirtualTaskItem[] => {
-  const sortedTasks = getSortedVisibleTasks(tasks, selectedStates, showArchived, searchQuery);
+  const sortedTasks = getSortedVisibleTasks(tasks, selectedStates, showArchived, searchQuery, knownStates);
   const sortedTaskIds = new Set(sortedTasks.map((task) => task.id));
   const topLevelTasks = sortedTasks.filter((task) => !task.parentId || !sortedTaskIds.has(task.parentId));
   const subtasksByParentId = groupByParentId(sortedTasks);

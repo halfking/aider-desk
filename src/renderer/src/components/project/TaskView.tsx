@@ -797,8 +797,9 @@ export const TaskView = forwardRef<TaskViewRef, Props>(
 
     const handleCreateSubtask = useCallback(
       async (args?: string) => {
+        const name = args || undefined;
         try {
-          await api.createNewTask(projectDir, { parentId: task.id, name: args || undefined, activate: true });
+          await api.createNewTask(projectDir, { parentId: task.id, name, activate: true });
         } catch (error) {
           showErrorNotification(error instanceof Error ? error.message : String(error));
         }
@@ -831,6 +832,7 @@ export const TaskView = forwardRef<TaskViewRef, Props>(
             ref={projectTopBarRef}
             baseDir={projectDir}
             task={task}
+            isActive={isActive && isProjectActive}
             modelsData={aiderModelsData}
             mode={currentMode}
             activeAgentProfile={activeAgentProfile}
@@ -976,6 +978,7 @@ export const TaskView = forwardRef<TaskViewRef, Props>(
                   isEditingLastMessage={editingMessageIndex !== null}
                   canSaveEditedPrompt={canSaveEditedPrompt}
                   isActive={isActive}
+                  hasMessages={displayedMessages.length > 0}
                   allFiles={allFiles}
                   words={autocompletionWords}
                   clearMessages={clearMessages}

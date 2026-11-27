@@ -1,4 +1,5 @@
 import os from 'os';
+import { randomUUID } from 'crypto';
 import path, { join } from 'path';
 import fs, { mkdir, rm, lstat, symlink } from 'fs/promises';
 import { existsSync, lstatSync } from 'fs';
@@ -7,6 +8,7 @@ import {
   BranchInfo,
   ConflictResolutionFileContext,
   GitSyncCommits,
+  GitCheckoutResult,
   MergeState,
   RebaseState,
   UpdatedFile,
@@ -619,12 +621,12 @@ export class GitManager {
     }
   }
 
-  async checkoutBranch(projectPath: string, branch: string, createTracking = false, takeOver = false): Promise<void> {
+  async checkoutBranch(projectPath: string, branch: string, createTracking = false, takeOver = false, smartCheckout = false): Promise<GitCheckoutResult> {
     if (!(await this.ensureGitRepository(projectPath, 'checkout branch'))) {
-      return;
+      return {};
     }
 
-    return await withLock(`git-checkout-${projectPath}`, async () => {
+    return await withLock(`git-mutation-${projectPath}`, async () => {
       let command: string;
 
       if (createTracking) {
@@ -648,11 +650,15 @@ export class GitManager {
 
       try {
         await execWithShellPath(command, { cwd: projectPath });
+        return {};
       } catch (error: unknown) {
         const gitError = this.wrapGitError(error, [command], projectPath);
 
         if (gitError.gitOutput?.includes('would be overwritten by checkout')) {
-          gitError.message = `Cannot checkout '${branch}': you have uncommitted changes that would be overwritten. Commit or stash them first.`;
+          if (!smartCheckout) {
+            return { requiresSmartCheckout: true };
+          }
+          return await this.performSmartCheckout(projectPath, command, branch);
         } else if (/already used by worktree|already checked out at/.test(gitError.gitOutput || '')) {
           gitError.message = `Cannot checkout '${branch}': it is already checked out in another worktree.`;
         }
@@ -660,6 +666,76 @@ export class GitManager {
         throw gitError;
       }
     });
+  }
+
+  private async performSmartCheckout(projectPath: string, command: string, branch: string): Promise<GitCheckoutResult> {
+    const git = simpleGit(projectPath);
+    if ((await git.status()).conflicted.length > 0) {
+      throw new GitError('Resolve existing conflicts before using Smart Checkout.');
+    }
+
+    const originalHead = (await git.revparse(['HEAD'])).trim();
+    const originalBranch = (await git.revparse(['--symbolic-full-name', 'HEAD'])).trim();
+    const marker = `aiderdesk-smart-checkout-${randomUUID()}`;
+    try {
+      await execWithShellPath(['git', 'stash', 'push', '--include-untracked', '-m', marker], { cwd: projectPath });
+    } catch (error) {
+      const gitError = this.wrapGitError(error, ['git stash push --include-untracked'], projectPath);
+      gitError.message = `Smart Checkout could not save and clean your changes. Checkout was not attempted. Check git status and git stash list for recovery snapshot '${marker}'.`;
+      throw gitError;
+    }
+    const backupRef = (await git.raw(['rev-parse', '--verify', 'refs/stash'])).trim();
+    const subject = await git.raw(['log', '-1', '--format=%s', backupRef]);
+    if (!subject.includes(marker)) {
+      throw new GitError('Could not verify the Smart Checkout backup. Checkout was not attempted.');
+    }
+
+    try {
+      await execWithShellPath(command, { cwd: projectPath });
+    } catch (error) {
+      const gitError = this.wrapGitError(error, [command], projectPath);
+      const currentHead = (await git.revparse(['HEAD'])).trim();
+      const currentBranch = (await git.revparse(['--symbolic-full-name', 'HEAD'])).trim();
+      if (currentHead !== originalHead || currentBranch !== originalBranch) {
+        gitError.message = `Checkout reported a failure after changing HEAD. Your changes remain in recovery stash: ${backupRef}. Check the current branch before restoring them.`;
+        throw gitError;
+      }
+      try {
+        await execWithShellPath(['git', 'stash', 'apply', '--index', backupRef], { cwd: projectPath });
+        gitError.message = `Cannot checkout '${branch}'. Your original changes were restored. Recovery stash: ${backupRef}.`;
+      } catch (restoreError) {
+        gitError.message = `Cannot checkout '${branch}' and could not fully restore your changes. Recovery stash: ${backupRef}. ${String(restoreError)}`;
+      }
+      throw gitError;
+    }
+
+    try {
+      await execWithShellPath(['git', 'stash', 'apply', backupRef], { cwd: projectPath });
+      const conflictedFiles = (await git.status()).conflicted;
+      if (conflictedFiles.length > 0) {
+        return { conflictedFiles, backupRef };
+      }
+    } catch (error) {
+      const conflictedFiles = (await git.status()).conflicted;
+      if (conflictedFiles.length > 0) {
+        return { conflictedFiles, backupRef };
+      }
+      const gitError = this.wrapGitError(error, [`git stash apply ${backupRef}`], projectPath);
+      gitError.message = `Switched to '${branch}', but could not fully restore your changes. Recovery stash: ${backupRef}.`;
+      throw gitError;
+    }
+
+    try {
+      const stashes = await git.raw(['stash', 'list', '--format=%gd %H']);
+      const entry = stashes.split('\n').find((line) => line.endsWith(` ${backupRef}`));
+      if (entry) {
+        await git.raw(['stash', 'drop', entry.split(' ')[0]]);
+      }
+    } catch (error) {
+      logger.warn('Smart Checkout succeeded, but the recovery stash could not be removed:', error);
+      return { backupRef };
+    }
+    return {};
   }
 
   private async detachBranchFromOtherWorktrees(projectPath: string, branch: string): Promise<void> {
@@ -716,7 +792,7 @@ export class GitManager {
       return {};
     }
 
-    return await withLock(`git-merge-into-current-${projectPath}`, async () => {
+    return await withLock(`git-mutation-${projectPath}`, async () => {
       const command = `git merge --no-edit ${this.quoteArg(branch)}`;
 
       try {
@@ -743,7 +819,7 @@ export class GitManager {
       return {};
     }
 
-    return await withLock(`git-rebase-onto-${projectPath}`, async () => {
+    return await withLock(`git-mutation-${projectPath}`, async () => {
       if (await this.hasUncommittedChanges(projectPath)) {
         throw new GitError(`Cannot rebase onto '${branch}': you have uncommitted changes. Commit or stash them first.`);
       }
@@ -2279,7 +2355,7 @@ export class GitManager {
     symlinkFolders: string[] = [],
     baseCommit?: string,
   ): Promise<MergeState> {
-    return await withLock(`git-merge-worktree-${worktreePath}`, async () => {
+    return await withLock(`git-mutation-${projectPath}`, async () => {
       const timestamp = Date.now();
       const worktreeStashId = `worktree-${taskId.length > 24 ? taskId.substring(24) : taskId}-merge-${timestamp}`;
       const mainStashId = `main-${taskId.length > 24 ? taskId.substring(24) : taskId}-merge-${timestamp}`;
@@ -2683,8 +2759,18 @@ export class GitManager {
       const filesWithUntrackedFiles = await this.includeUntrackedFiles(worktreePath, files);
       return await this.markConflictingFiles(worktreePath, filesWithUntrackedFiles);
     } catch (error) {
-      logger.warn('Failed to get updated files:', error);
+      if (!existsSync(worktreePath)) {
+        logger.debug('Skipping updated files refresh: working directory no longer exists', { worktreePath });
+      } else {
+        logger.warn('Failed to get updated files:', { worktreePath, error });
+      }
       return [];
+    }
+  }
+
+  private rethrowGitProcessError(error: unknown): void {
+    if (error && typeof error === 'object' && 'code' in error && typeof error.code === 'string') {
+      throw error;
     }
   }
 
@@ -2710,6 +2796,7 @@ export class GitManager {
 
       return updatedFiles;
     } catch (error) {
+      this.rethrowGitProcessError(error);
       logger.warn('Failed to get untracked files:', error);
       return files;
     }
@@ -2776,7 +2863,18 @@ export class GitManager {
   private parseUpdatedFileNumstat(worktreePath: string, output: string): UpdatedFile[] {
     const entries = output.split('\0');
     const files: UpdatedFile[] = [];
+    const deletedPaths = new Set<string>();
     for (let index = 0; index < entries.length; index++) {
+      if (entries[index].startsWith(':')) {
+        const status = entries[index].split(' ').at(-1) || '';
+        const path = entries[++index];
+        if (status === 'D') {
+          deletedPaths.add(path);
+        } else if (status.startsWith('R') || status.startsWith('C')) {
+          index++;
+        }
+        continue;
+      }
       const parts = entries[index].split('\t');
       if (parts.length < 3) {
         continue;
@@ -2792,7 +2890,14 @@ export class GitManager {
       if (!filePath || !Number.isFinite(additions) || !Number.isFinite(deletions) || this.isSymlinkPath(worktreePath, filePath)) {
         continue;
       }
-      files.push({ path: filePath, ...(previousPath ? { previousPath } : {}), additions, deletions, diff: '' });
+      files.push({
+        path: filePath,
+        ...(previousPath ? { previousPath } : {}),
+        ...(deletedPaths.has(filePath) ? { isDeleted: true } : {}),
+        additions,
+        deletions,
+        diff: '',
+      });
     }
     return files;
   }
@@ -2819,19 +2924,24 @@ export class GitManager {
         commits.push({ hash, message });
       }
     } catch (logError) {
+      this.rethrowGitProcessError(logError);
       logger.warn('Failed to get commit list for worktree updated files:', logError);
     }
 
     // 2. For each commit, get its files (diffs are lazy loaded via getFileDiff)
     for (const commit of commits) {
       try {
-        const { stdout: numstatOutput } = await execWithShellPath(['git', 'diff-tree', '--no-commit-id', '-r', '-M', '--numstat', '-z', commit.hash, '--'], {
-          cwd: worktreePath,
-        });
+        const { stdout: numstatOutput } = await execWithShellPath(
+          ['git', 'diff-tree', '--no-commit-id', '-r', '-M', '--raw', '--numstat', '-z', commit.hash, '--'],
+          {
+            cwd: worktreePath,
+          },
+        );
         for (const file of this.parseUpdatedFileNumstat(worktreePath, numstatOutput)) {
           files.push({ ...file, commitHash: commit.hash, commitMessage: commit.message });
         }
       } catch (commitError) {
+        this.rethrowGitProcessError(commitError);
         logger.warn(`Failed to get files for commit ${commit.hash}:`, commitError);
       }
     }
@@ -2840,17 +2950,19 @@ export class GitManager {
     try {
       // Check if HEAD exists (no commits yet in worktree)
       await execWithShellPath('git rev-parse HEAD', { cwd: worktreePath });
-    } catch {
+    } catch (error) {
+      this.rethrowGitProcessError(error);
       return files.concat(await this.getNoHeadUpdatedFiles(worktreePath));
     }
 
     try {
-      const { stdout: uncommittedNumstat } = await execWithShellPath('git diff --numstat -z -M HEAD', {
+      const { stdout: uncommittedNumstat } = await execWithShellPath('git diff --raw --numstat -z -M HEAD', {
         cwd: worktreePath,
       });
 
       files.push(...this.parseUpdatedFileNumstat(worktreePath, uncommittedNumstat));
     } catch (uncommittedError) {
+      this.rethrowGitProcessError(uncommittedError);
       logger.warn('Failed to get uncommitted changes:', uncommittedError);
     }
 
@@ -2872,19 +2984,21 @@ export class GitManager {
       if (mergeBase.trim()) {
         base = mergeBase.trim();
       }
-    } catch {
+    } catch (error) {
+      this.rethrowGitProcessError(error);
       // No HEAD or unrelated histories: fall back to mainBranch
     }
 
     try {
       // git diff (without ...) compares the base directly to the working tree,
       // including both committed and uncommitted changes.
-      const { stdout: numstatOutput } = await execWithShellPath(['git', 'diff', '--numstat', '-z', '-M', base, '--'], {
+      const { stdout: numstatOutput } = await execWithShellPath(['git', 'diff', '--raw', '--numstat', '-z', '-M', base, '--'], {
         cwd: worktreePath,
       });
 
       files.push(...this.parseUpdatedFileNumstat(worktreePath, numstatOutput));
     } catch (baseDiffError) {
+      this.rethrowGitProcessError(baseDiffError);
       logger.warn('Failed to get base diff for worktree:', baseDiffError);
     }
 
@@ -2897,11 +3011,12 @@ export class GitManager {
   private async getNonWorktreeUpdatedFiles(worktreePath: string): Promise<UpdatedFile[]> {
     try {
       await execWithShellPath('git rev-parse HEAD', { cwd: worktreePath });
-    } catch {
+    } catch (error) {
+      this.rethrowGitProcessError(error);
       return await this.getNoHeadUpdatedFiles(worktreePath);
     }
 
-    const { stdout } = await execWithShellPath('git diff --numstat -z -M HEAD', {
+    const { stdout } = await execWithShellPath('git diff --raw --numstat -z -M HEAD', {
       cwd: worktreePath,
     });
 
@@ -2920,12 +3035,13 @@ export class GitManager {
     const files: UpdatedFile[] = [];
 
     try {
-      const { stdout } = await execWithShellPath(`git diff --numstat -z -M ${EMPTY_TREE_HASH}`, {
+      const { stdout } = await execWithShellPath(`git diff --raw --numstat -z -M ${EMPTY_TREE_HASH}`, {
         cwd: worktreePath,
       });
 
       files.push(...this.parseUpdatedFileNumstat(worktreePath, stdout));
     } catch (error) {
+      this.rethrowGitProcessError(error);
       logger.warn('Failed to get updated files for repo with no commits:', {
         error: error instanceof Error ? error.message : String(error),
       });
@@ -3127,7 +3243,8 @@ export class GitManager {
       }
 
       return files.map((f) => (unmergedFiles.has(f.path) ? { ...f, hasConflicts: true } : f));
-    } catch {
+    } catch (error) {
+      this.rethrowGitProcessError(error);
       return files;
     }
   }
@@ -3264,10 +3381,11 @@ export class GitManager {
 
   async getUncommittedDiff(worktreePath: string, filePaths?: string[]): Promise<string | null> {
     const pathspecArgs = filePaths && filePaths.length > 0 ? ['--', ...filePaths] : [];
+    let diffText = '';
 
     try {
       const { stdout } = await execWithShellPath(['git', 'diff', 'HEAD', ...pathspecArgs], { cwd: worktreePath });
-      return stdout || null;
+      diffText = stdout || '';
     } catch (error) {
       // Unborn HEAD (repository with no commits yet): fall back to diffing against the empty tree
       let headExists = false;
@@ -3282,17 +3400,15 @@ export class GitManager {
         logger.error('Failed to get uncommitted diff:', error);
         return null;
       }
+
+      try {
+        const { stdout } = await execWithShellPath(['git', 'diff', '4b825dc642cb6eb9a060e54bf8d69288fbee4904', ...pathspecArgs], { cwd: worktreePath });
+        diffText = stdout || '';
+      } catch (error) {
+        logger.warn('Failed to get diff against empty tree:', error);
+      }
     }
 
-    let diffText = '';
-    try {
-      const { stdout } = await execWithShellPath(['git', 'diff', '4b825dc642cb6eb9a060e54bf8d69288fbee4904', ...pathspecArgs], { cwd: worktreePath });
-      diffText = stdout || '';
-    } catch (error) {
-      logger.warn('Failed to get diff against empty tree:', error);
-    }
-
-    // The empty tree diff only shows staged changes - also include untracked files
     try {
       const { stdout: untrackedOutput } = await execWithShellPath('git ls-files --others --exclude-standard -z', { cwd: worktreePath });
       for (const filePath of untrackedOutput.split('\0').filter((untrackedPath) => untrackedPath.length > 0)) {
@@ -3343,16 +3459,12 @@ export class GitManager {
         return true;
       }
 
-      // Stage updated files before committing. With a file selection the commit runs in the
-      // --only pathspec form (see below), which takes tracked files directly from the working
-      // tree — so staging is only needed for files not yet tracked (untracked, incl. ignored ones).
-      // Without a selection (full commit / amend) everything must be staged, because a plain
-      // `git commit` only takes what is in the index.
+      const usePathspecCommit = !!filePaths && (amend || selectedFiles.length < updatedFiles.length);
+
+      // Pathspec commits take tracked files directly from the working tree;
+      // only untracked files need staging. Plain index commits need everything staged.
       if (selectedFiles.length > 0) {
-        // A selection that covers all updated files is effectively a full commit — keep the
-        // plain index commit (shorter command, everything is committed anyway)
         let filesToStage = selectedFiles;
-        const usePathspecCommit = !amend && !!filePaths && selectedFiles.length < updatedFiles.length;
         if (usePathspecCommit) {
           const { stdout: trackedFilesOutput } = await execWithShellPath(['git', 'ls-files', '-z', ...selectedFiles.map((file) => file.path)], options);
           const trackedFiles = new Set(trackedFilesOutput.split('\0').filter(Boolean));
@@ -3413,8 +3525,8 @@ export class GitManager {
       // When a file selection is provided, commit only those paths (--only pathspec form).
       // Plain `git commit` would also include any other files already staged in the index,
       // which breaks partial commits when edited files are left staged.
-      if (!amend && filePaths && selectedFiles.length > 0 && selectedFiles.length < updatedFiles.length) {
-        commitCommand.push(...selectedFiles.map((file) => file.path));
+      if (usePathspecCommit) {
+        commitCommand.push('--only', '--', ...selectedFiles.map((file) => file.path));
       }
       await execWithShellPath(commitCommand, options);
 
@@ -3571,11 +3683,12 @@ export class GitManager {
    * This transfers work-in-progress changes while keeping them uncommitted in both branches
    */
   async applyUncommittedChangesToMain(projectPath: string, taskId: string, worktreePath: string, symlinkFolders: string[] = []): Promise<void> {
-    return await withLock(`git-apply-uncommitted-${worktreePath}`, async () => {
+    return await withLock(`git-mutation-${projectPath}`, async () => {
       const timestamp = Date.now();
       const worktreeStashId = `worktree-${taskId.length > 24 ? taskId.substring(24) : taskId}-uncommitted-${timestamp}`;
       const projectStashId = `main-${taskId.length > 24 ? taskId.substring(24) : taskId}-uncommitted-${timestamp}`;
       let projectOriginalStashId: string | undefined;
+      let worktreeStashed = false;
 
       try {
         logger.info('Starting apply uncommitted changes operation');
@@ -3593,6 +3706,7 @@ export class GitManager {
           logger.info('No changes were stashed');
           return;
         }
+        worktreeStashed = true;
 
         const targetBranch = await this.getProjectMainBranch(projectPath);
 
@@ -3615,49 +3729,72 @@ export class GitManager {
         logger.info('Applying uncommitted changes back to worktree');
         await this.applyStash(worktreePath, worktreeStashId);
 
-        // 6. Clean up stash
-        await this.dropStash(worktreePath, worktreeStashId);
-
-        // 7. Restore project directory's original uncommitted changes if any
+        // 6. Restore project directory's original uncommitted changes if any
         if (projectOriginalStashId) {
           logger.info('Restoring project directory original uncommitted changes');
           await this.applyStash(projectPath, projectOriginalStashId);
           await this.dropStash(projectPath, projectOriginalStashId);
         }
 
+        // 7. Clean up stashes only after every risky step has succeeded, so recovery can always rely on them
+        await this.dropStash(worktreePath, worktreeStashId);
+
         logger.info(`Successfully applied uncommitted changes to ${targetBranch} branch`);
       } catch (error) {
         logger.error('Failed to apply uncommitted changes:', error);
 
-        // Recovery: clean up project directory from failed stash apply
+        // Recovery: clean up partial stash applies. The resets below can only discard copies of
+        // stashed content because both stashes are dropped last, so nothing irreplaceable is lost.
         try {
           await execWithShellPath('git reset --hard', { cwd: projectPath });
           logger.info('Cleaned up project directory after failed stash apply');
         } catch (recoveryError) {
           logger.error('Failed to clean up project directory:', { error: recoveryError });
         }
+        // Only reset the worktree if its changes were actually stashed first, otherwise this
+        // would discard uncommitted changes that were never backed up.
+        if (worktreeStashed) {
+          try {
+            await execWithShellPath('git reset --hard', { cwd: worktreePath });
+            logger.info('Cleaned up worktree after failed stash apply');
+          } catch (recoveryError) {
+            logger.error('Failed to clean up worktree:', { error: recoveryError });
+          }
+        }
 
         // Restore project directory's original uncommitted changes
+        let projectChangesRecovered = true;
         if (projectOriginalStashId) {
           try {
             await this.applyStash(projectPath, projectOriginalStashId);
             await this.dropStash(projectPath, projectOriginalStashId);
           } catch (recoveryError) {
+            projectChangesRecovered = false;
             logger.error('Failed to recover project directory stash:', recoveryError);
           }
         }
 
-        // Restore stash to worktree
-        if (worktreeStashId) {
+        // Restore worktree's uncommitted changes
+        let worktreeChangesRecovered = true;
+        if (worktreeStashed) {
           try {
             await this.applyStash(worktreePath, worktreeStashId);
             await this.dropStash(worktreePath, worktreeStashId);
           } catch (recoveryError) {
+            worktreeChangesRecovered = false;
             logger.error('Failed to recover worktree stash:', recoveryError);
           }
         }
 
-        throw new Error(`Failed to apply uncommitted changes: ${error instanceof Error ? error.message : String(error)}`);
+        let message = `Failed to apply uncommitted changes: ${error instanceof Error ? error.message : String(error)}`;
+        if (!projectChangesRecovered && projectOriginalStashId) {
+          message += ` The project directory's uncommitted changes are preserved in stash '${projectOriginalStashId}' and can be restored manually with 'git stash pop'.`;
+        }
+        if (!worktreeChangesRecovered) {
+          message += ` The worktree's uncommitted changes are preserved in stash '${worktreeStashId}' and can be restored manually with 'git stash pop'.`;
+        }
+
+        throw new Error(message);
       }
     });
   }
@@ -3667,7 +3804,7 @@ export class GitManager {
    * Restores the main branch to its pre-merge state while preserving uncommitted changes
    */
   async revertMerge(projectPath: string, taskId: string, worktreePath: string, mergeState: MergeState, symlinkFolders: string[] = []): Promise<void> {
-    return await withLock(`git-revert-merge-${worktreePath}`, async () => {
+    return await withLock(`git-mutation-${projectPath}`, async () => {
       const timestamp = Date.now();
       const currentWorktreeStashId = `worktree-${taskId.length > 24 ? taskId.substring(24) : taskId}-revert-${timestamp}`;
       const currentMainStashId = `main-${taskId.length > 24 ? taskId.substring(24) : taskId}-revert-${timestamp}`;

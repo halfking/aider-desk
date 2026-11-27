@@ -39,8 +39,9 @@ import { ConfirmDialog } from '@/components/common/ConfirmDialog';
 import { Tooltip } from '@/components/ui/Tooltip';
 import { Checkbox } from '@/components/common/Checkbox';
 import { Toggle } from '@/components/common/Toggle';
-import { getTaskStateLabel, getStateTextClass } from '@/components/common/TaskStateChip';
-import { useTaskSidebarStore } from '@/stores/taskSidebarStore';
+import { useTaskStates } from '@/contexts/ExtensionsContext';
+import { getSelectedTaskStates, mergeTaskStateFilterPreferences, TaskStateFilterPreferences } from '@/utils/task-state-filters';
+import { getTaskStateLabel } from '@/components/common/TaskStateChip';
 
 export const COLLAPSED_WIDTH = 44;
 export const EXPANDED_WIDTH = 256;
@@ -48,6 +49,9 @@ export const MIN_WIDTH = EXPANDED_WIDTH;
 export const MAX_WIDTH = 600;
 
 type Props = {
+  projectDir: string;
+  showArchived: boolean;
+  onShowArchivedChange: (show: boolean) => void;
   loading: boolean;
   tasks: TaskData[];
   readonly?: boolean;
@@ -76,6 +80,9 @@ export type TaskSidebarRef = {
 
 const TaskSidebarComponent = (
   {
+    projectDir,
+    showArchived,
+    onShowArchivedChange,
     loading,
     tasks,
     readonly = false,
@@ -102,9 +109,21 @@ const TaskSidebarComponent = (
   const { t } = useTranslation();
   const [deleteConfirmTaskId, setDeleteConfirmTaskId] = useState<string | null>(null);
   const [editingTaskId, setEditingTaskId] = useState<string | null>(null);
-  const [selectedStates, setSelectedStates] = useState<Set<string>>(() => new Set([...Object.values(DefaultTaskState)]));
-  const showArchived = useTaskSidebarStore((state) => state.showArchived);
-  const setShowArchived = useTaskSidebarStore((state) => state.setShowArchived);
+  const definitions = useTaskStates(projectDir);
+  const knownStates = useMemo(() => new Set(definitions.map((state) => state.id)), [definitions]);
+  const [legacySelectedStateIds] = useLocalStorage<string[]>(`task-sidebar-selected-states-${projectDir}`, Object.values(DefaultTaskState));
+  const [statePreferences, setStatePreferences] = useLocalStorage<TaskStateFilterPreferences>(`task-sidebar-state-filters-${projectDir}`, null, {
+    serializer: { read: JSON.parse, write: JSON.stringify },
+  });
+  const effectiveStatePreferences = useMemo(
+    () =>
+      statePreferences ?? {
+        knownIds: Object.values(DefaultTaskState),
+        selectedIds: legacySelectedStateIds ?? Object.values(DefaultTaskState),
+      },
+    [statePreferences, legacySelectedStateIds],
+  );
+  const selectedStates = useMemo(() => getSelectedTaskStates(effectiveStatePreferences, knownStates), [effectiveStatePreferences, knownStates]);
   const [isFilterVisible, setIsFilterVisible] = useState<boolean>(false);
   const [isSearchVisible, setIsSearchVisible] = useState<boolean>(false);
   const [searchQuery, setSearchQuery] = useState<string>('');
@@ -135,7 +154,6 @@ const TaskSidebarComponent = (
       }
       const contentEl = contentRef?.current;
       if (contentEl) {
-        // eslint-disable-next-line react-compiler/react-compiler
         contentEl.style.transition = 'none';
       }
 
@@ -281,8 +299,8 @@ const TaskSidebarComponent = (
   }, [tasks, expandedIdsSet]);
 
   const virtualItems = useMemo(
-    () => flattenTasksForVirtualization(tasks, expandedIdsSet, selectedStates, showArchived, debouncedSearchQuery),
-    [tasks, expandedIdsSet, selectedStates, showArchived, debouncedSearchQuery],
+    () => flattenTasksForVirtualization(tasks, expandedIdsSet, selectedStates, showArchived, debouncedSearchQuery, knownStates),
+    [tasks, expandedIdsSet, selectedStates, showArchived, debouncedSearchQuery, knownStates],
   );
 
   // eslint-disable-next-line react-hooks/incompatible-library
@@ -456,9 +474,9 @@ const TaskSidebarComponent = (
 
   const handleToggleShowArchived = useCallback(
     (checked: boolean) => {
-      setShowArchived(checked);
+      onShowArchivedChange(checked);
     },
-    [setShowArchived],
+    [onShowArchivedChange],
   );
 
   const handleArchiveTask = useCallback(
@@ -799,6 +817,7 @@ const TaskSidebarComponent = (
                       <ExtensionComponentWrapper placement="tasks-sidebar-actions-left" />
                       <Tooltip content={t('taskSidebar.filterStates')}>
                         <button
+                          aria-label={t('taskSidebar.filterStates')}
                           className={clsx('p-1.5 rounded-md transition-colors', isFilterVisible ? 'bg-bg-fourth' : 'hover:bg-bg-tertiary')}
                           onClick={() => {
                             setIsFilterVisible(!isFilterVisible);
@@ -834,23 +853,25 @@ const TaskSidebarComponent = (
 
         <Activity mode={!isCollapsed && isFilterVisible ? 'visible' : 'hidden'}>
           <div className="px-2 pb-2 flex flex-col gap-y-1">
-            {Object.values(DefaultTaskState).map((state) => (
+            {definitions.map(({ id: state, color }) => (
               <Checkbox
                 key={state}
                 size="xs"
                 checked={selectedStates.has(state)}
+                aria-label={getTaskStateLabel(t, state, definitions)}
                 onChange={(checked) => {
-                  setSelectedStates((prev) => {
-                    const newSet = new Set(prev);
+                  setStatePreferences((prev) => {
+                    const preferences = mergeTaskStateFilterPreferences(prev ?? effectiveStatePreferences, knownStates);
+                    const newSet = new Set(preferences.selectedIds);
                     if (checked) {
                       newSet.add(state);
                     } else {
                       newSet.delete(state);
                     }
-                    return newSet;
+                    return { ...preferences, selectedIds: [...newSet] };
                   });
                 }}
-                label={<span className={getStateTextClass(state)}>{getTaskStateLabel(t, state)}</span>}
+                label={<span style={{ color }}>{getTaskStateLabel(t, state, definitions)}</span>}
               />
             ))}
             <div className="flex items-center gap-2 pt-1 border-t border-border-dark-light">
@@ -1142,6 +1163,8 @@ const TaskSidebarComponent = (
 const arePropsEqual = (prevProps: Props, nextProps: Props): boolean => {
   // Compare primitive props
   if (
+    prevProps.projectDir !== nextProps.projectDir ||
+    prevProps.showArchived !== nextProps.showArchived ||
     prevProps.loading !== nextProps.loading ||
     prevProps.readonly !== nextProps.readonly ||
     prevProps.activeTaskId !== nextProps.activeTaskId ||
@@ -1153,6 +1176,7 @@ const arePropsEqual = (prevProps: Props, nextProps: Props): boolean => {
 
   // Compare function props
   if (
+    prevProps.onShowArchivedChange !== nextProps.onShowArchivedChange ||
     prevProps.onTaskSelect !== nextProps.onTaskSelect ||
     prevProps.onToggleCollapse !== nextProps.onToggleCollapse ||
     prevProps.createNewTask !== nextProps.createNewTask ||

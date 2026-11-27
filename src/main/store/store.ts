@@ -13,7 +13,6 @@ import {
   SuggestionMode,
   WindowState,
 } from '@common/types';
-import { AIDER_DESK_EXTENSIONS_REPO_URL } from '@common/extensions';
 import { normalizeBaseDir } from '@common/utils';
 
 import { migrateSettingsV0toV1 } from './migrations/v0-to-v1';
@@ -41,6 +40,7 @@ import { migrateSettingsV18toV19 } from '@/store/migrations/v18-to-v19';
 import { migrateSettingsV19toV20 } from '@/store/migrations/v19-to-v20';
 import { migrateProvidersV20toV21 } from '@/store/migrations/v20-to-v21';
 import { migrateSettingsV21toV22 } from '@/store/migrations/v21-to-v22';
+import { migrateSettingsV22toV23 } from '@/store/migrations/v22-to-v23';
 
 export const DEFAULT_SETTINGS: SettingsData = {
   language: 'en',
@@ -113,7 +113,7 @@ export const DEFAULT_SETTINGS: SettingsData = {
     renameBranchOnNameGeneration: true,
   },
   extensions: {
-    repositories: [AIDER_DESK_EXTENSIONS_REPO_URL],
+    customRepositories: [],
     disabled: [],
   },
   proxy: {
@@ -139,7 +139,7 @@ interface StoreSchema {
   userId?: string;
 }
 
-const CURRENT_SETTINGS_VERSION = 22;
+const CURRENT_SETTINGS_VERSION = 23;
 
 export class Store {
   // @ts-expect-error expected to be initialized
@@ -345,6 +345,11 @@ export class Store {
         settingsVersion = 22;
       }
 
+      if (settingsVersion === 22) {
+        settings = migrateSettingsV22toV23(settings);
+        settingsVersion = 23;
+      }
+
       this.store.set('settings', settings as SettingsData);
       this.cachedSettings = null;
       this.store.set('openProjects', openProjects || []);
@@ -448,13 +453,11 @@ export class Store {
       this.setOpenProjects(projects);
       logger.info(`Project settings saved for baseDir: ${baseDir}`, {
         baseDir,
-        settings,
       });
       return settings;
     } else {
       logger.warn(`No project found for baseDir: ${baseDir}`, {
         baseDir,
-        settings,
       });
 
       return settings;

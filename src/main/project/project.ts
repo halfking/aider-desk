@@ -1,10 +1,22 @@
 import fs from 'fs/promises';
 import path from 'path';
 
-import { AgentProfile, BranchInfo, CreateTaskParams, DefaultTaskState, ModeDefinition, ProjectSettings, SettingsData, TaskData } from '@common/types';
+import { resolveAiderSettings } from '@common/aider';
+import {
+  AgentProfile,
+  BranchInfo,
+  ContextMessage,
+  CreateTaskParams,
+  DefaultTaskState,
+  ModeDefinition,
+  ProjectSettings,
+  SettingsData,
+  TaskData,
+} from '@common/types';
 import { fileExists } from '@common/utils';
 import { v4 as uuidv4 } from 'uuid';
 
+import { shutdown } from '@/shutdown';
 import { AgentProfileManager, McpConfigManager, McpManager } from '@/agent';
 import { Connector } from '@/connector';
 import { DataManager } from '@/data-manager';
@@ -20,9 +32,9 @@ import { GitManager } from '@/git';
 import { MemoryManager } from '@/memory/memory-manager';
 import { PromptsManager } from '@/prompts';
 import { ExtensionManager } from '@/extensions/extension-manager';
-import { AIDER_DESK_TASKS_DIR, AIDER_DESK_WATCH_FILES_LOCK } from '@/constants';
+import { AIDER_DESK_TASKS_DIR, AIDER_DESK_WATCH_FILES_LOCK, DISABLE_RECOVERY } from '@/constants';
 import { PythonDependenciesInstaller } from '@/python-dependencies-installer';
-import { determineMainModel, determineWeakModel } from '@/utils';
+import { determineMainModel } from '@/utils';
 import { FileWatcherManager } from '@/file-watcher-manager';
 
 export class Project {
@@ -30,6 +42,7 @@ export class Project {
   private readonly customCommandManager: CustomCommandManager;
   private readonly tasksLoadingPromise: Promise<void> | null = null;
   private readonly tasks = new Map<string, Task>();
+  private readonly deferredTasks = new Map<string, Partial<TaskData>>();
   private tasksReloadingPromise: Promise<TaskData[]> | null = null;
 
   private connectors: Connector[] = [];
@@ -74,7 +87,15 @@ export class Project {
         await this.extensionManager.dispatchEvent('onProjectStarted', { baseDir: this.baseDir }, this);
         this.eventManager.sendProjectStarted(this.baseDir);
         await this.tasksLoadingPromise;
+        if (DISABLE_RECOVERY) {
+          logger.info('Skipping task recovery because AIDER_DESK_DISABLE_RECOVERY is enabled', { baseDir: this.baseDir });
+          return;
+        }
         for (const task of this.tasks.values()) {
+          if (task.task.state !== DefaultTaskState.InProgress) {
+            task.durabilityManager.clear();
+            continue;
+          }
           void task.recoverDurableExecutions().catch((error) => {
             logger.error('Failed to recover durable task', { taskId: task.taskId, error });
           });
@@ -143,12 +164,22 @@ export class Project {
         ...normalizedParams,
       };
     } else {
-      const providerModels = await this.modelManager.getProviderModels();
       initialTaskData = {
-        mainModel: determineMainModel(this.store.getSettings(), this.modelManager.getProviders(), providerModels.models || [], this.baseDir),
-        weakModel: determineWeakModel(this.baseDir),
         currentMode: defaultProjectMode,
         workingMode: defaultWorkingMode,
+        ...normalizedParams,
+      };
+    }
+
+    if (!parentTask) {
+      const settings = resolveAiderSettings(this.store.getSettings(), this.store.getProjectSettings(this.baseDir).aider);
+      const providerModels = await this.modelManager.getProviderModels();
+      initialTaskData = {
+        ...initialTaskData,
+        mainModel: determineMainModel(settings, this.modelManager.getProviders(), providerModels.models || [], this.baseDir),
+        weakModel: settings.aider.weakModel ?? null,
+        weakModelLocked: Boolean(settings.aider.weakModel),
+        architectModel: settings.aider.architectModel ?? null,
         ...normalizedParams,
       };
     }
@@ -188,11 +219,12 @@ export class Project {
     let id: string;
     do {
       id = uuidv4().substring(0, 8);
-    } while (this.tasks.has(id));
+    } while (this.tasks.has(id) || this.deferredTasks.has(id));
     return id;
   }
 
-  private async prepareTask(taskId: string = this.generateShortTaskId(), initialTaskData?: Partial<TaskData>) {
+  private createTaskInstance(taskId: string, initialTaskData?: Partial<TaskData>) {
+    const deferredData = this.deferredTasks.get(taskId);
     const task = new Task(
       this,
       taskId,
@@ -210,10 +242,17 @@ export class Project {
       this.promptsManager,
       this.extensionManager,
       this.pythonInstaller,
-      initialTaskData,
+      deferredData ?? initialTaskData,
+      deferredData !== undefined,
     );
-    await task.waitForTaskDataLoad();
     this.tasks.set(taskId, task);
+    this.deferredTasks.delete(taskId);
+    return task;
+  }
+
+  private async prepareTask(taskId: string = this.generateShortTaskId(), initialTaskData?: Partial<TaskData>) {
+    const task = this.tasks.get(taskId) ?? this.createTaskInstance(taskId, initialTaskData);
+    await task.waitForTaskDataLoad();
 
     // Allow extensions to modify task data after preparation
     const extResult = await this.extensionManager.dispatchEvent('onTaskPrepared', { task: task.task }, this, task);
@@ -227,15 +266,19 @@ export class Project {
 
   private async getTaskIdsFromDisk(): Promise<string[]> {
     const tasksDir = path.join(this.baseDir, AIDER_DESK_TASKS_DIR);
-    if (!(await fileExists(tasksDir))) {
+    try {
+      const taskFolders = await fs.readdir(tasksDir, { withFileTypes: true });
+      return taskFolders
+        .filter((dirent) => dirent.isDirectory())
+        .map((dirent) => dirent.name)
+        .filter((taskId) => taskId !== INTERNAL_TASK_ID);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+        throw error;
+      }
+      await fs.access(this.baseDir);
       return [];
     }
-
-    const taskFolders = await fs.readdir(tasksDir, { withFileTypes: true });
-    return taskFolders
-      .filter((dirent) => dirent.isDirectory())
-      .map((dirent) => dirent.name)
-      .filter((taskId) => taskId !== INTERNAL_TASK_ID);
   }
 
   private async loadTasks() {
@@ -254,13 +297,31 @@ export class Project {
         tasksDir,
       });
 
+      await this.indexTaskMetadata(taskDirs);
+      if (!DISABLE_RECOVERY) {
+        const retainedTaskIds = taskDirs.filter((taskId) => {
+          const data = this.tasks.get(taskId)?.task ?? this.deferredTasks.get(taskId);
+          return !data || data.state === DefaultTaskState.InProgress;
+        });
+        const deletedExecutions = this.dataManager.cleanupAgentExecutions(this.baseDir, retainedTaskIds);
+        if (deletedExecutions > 0) {
+          logger.info('Removed stale agent execution journals', { baseDir: this.baseDir, deletedExecutions });
+        }
+      }
+
       for (const taskId of taskDirs) {
-        await this.prepareTask(taskId);
+        if (!this.tasks.has(taskId) && !this.deferredTasks.has(taskId)) {
+          continue;
+        }
+        if (!this.isTaskArchived(taskId) || this.deferredTasks.get(taskId)?.state === DefaultTaskState.InProgress) {
+          await this.prepareTask(taskId);
+        }
       }
 
       logger.info('Successfully loaded tasks', {
         baseDir: this.baseDir,
-        loadedTasks: taskDirs.length,
+        loadedTasks: this.tasks.size - 1,
+        deferredTasks: this.deferredTasks.size,
       });
     } catch (error) {
       logger.error('Failed to load tasks', {
@@ -269,6 +330,43 @@ export class Project {
         error: error instanceof Error ? error.message : String(error),
       });
     }
+  }
+
+  private async indexTaskMetadata(taskIds: string[]) {
+    for (const taskId of taskIds) {
+      if (this.tasks.has(taskId)) {
+        continue;
+      }
+      try {
+        const settingsPath = path.join(this.baseDir, AIDER_DESK_TASKS_DIR, taskId, 'settings.json');
+        let data: Partial<TaskData>;
+        try {
+          data = JSON.parse(await fs.readFile(settingsPath, 'utf8')) as Partial<TaskData>;
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+            throw error;
+          }
+          data = {};
+        }
+        this.deferredTasks.set(taskId, data);
+      } catch (error) {
+        logger.error('Failed to read task metadata', { baseDir: this.baseDir, taskId, error });
+      }
+    }
+  }
+
+  private isTaskArchived(taskId: string): boolean {
+    const visited = new Set<string>();
+    let currentId: string | null | undefined = taskId;
+    while (currentId && !visited.has(currentId)) {
+      visited.add(currentId);
+      const data = this.tasks.get(currentId)?.task ?? this.deferredTasks.get(currentId);
+      if (data?.archived) {
+        return true;
+      }
+      currentId = data?.parentId;
+    }
+    return false;
   }
 
   public getMostRecentTask() {
@@ -284,7 +382,13 @@ export class Project {
   }
 
   public getTask(taskId: string = INTERNAL_TASK_ID) {
-    const task = this.tasks.get(taskId);
+    let task = this.tasks.get(taskId);
+    if (!task && this.deferredTasks.has(taskId)) {
+      task = this.createTaskInstance(taskId);
+      void this.prepareTask(taskId).catch((error) => {
+        logger.error('Failed to prepare deferred task', { baseDir: this.baseDir, taskId, error });
+      });
+    }
     if (!task) {
       logger.warn('Task not found', {
         baseDir: this.baseDir,
@@ -419,7 +523,7 @@ export class Project {
         return true;
       }
     }
-    return false;
+    return Array.from(this.deferredTasks.entries()).some(([id, data]) => id !== excludeTaskId && data.worktree?.path === worktreePath);
   }
 
   private async removeTaskWorktree(taskId: string, taskData: TaskData | undefined): Promise<void> {
@@ -437,11 +541,13 @@ export class Project {
         error: error instanceof Error ? error.message : String(error),
       });
     }
+
+    await this.mcpManager.evictConnectorsForDir(taskData.worktree.path);
   }
 
   private async deleteTaskInternal(taskId: string): Promise<void> {
     const taskDir = path.join(this.baseDir, AIDER_DESK_TASKS_DIR, taskId);
-    const task = this.tasks.get(taskId);
+    const task = this.deferredTasks.has(taskId) ? await this.prepareTask(taskId) : this.tasks.get(taskId);
     const taskData = task?.task;
 
     if (!task) {
@@ -467,7 +573,8 @@ export class Project {
   public async deleteTask(taskId: string): Promise<void> {
     try {
       // First, find and delete all subtasks recursively
-      const allTasks = await this.getTasks();
+      await this.tasksLoadingPromise;
+      const allTasks = [...Array.from(this.tasks.values(), (task) => task.task), ...Array.from(this.deferredTasks, ([id, data]) => ({ ...data, id }))];
 
       const collectDescendantIds = (parentId: string, visited: Set<string>): string[] =>
         allTasks
@@ -533,7 +640,7 @@ export class Project {
   }
 
   public async duplicateTask(taskId: string): Promise<TaskData> {
-    const sourceTask = this.tasks.get(taskId);
+    const sourceTask = this.getTask(taskId);
     if (!sourceTask) {
       throw new Error(`Task with id ${taskId} not found`);
     }
@@ -555,32 +662,54 @@ export class Project {
   }
 
   public async forkTask(taskId: string, messageId: string): Promise<TaskData> {
-    const sourceTask = this.tasks.get(taskId);
+    const sourceTask = this.getTask(taskId);
     if (!sourceTask) {
       throw new Error(`Task with id ${taskId} not found`);
     }
 
+    return this.createFork(sourceTask, messageId);
+  }
+
+  public async forkTaskFromCheckpoint(taskId: string, checkpointId: string): Promise<TaskData> {
+    const sourceTask = this.getTask(taskId);
+    if (!sourceTask) {
+      throw new Error(`Task with id ${taskId} not found`);
+    }
+    const messages = await sourceTask.readCompactionCheckpoint(checkpointId);
+    if (!messages) {
+      throw new Error('Compaction checkpoint is missing or unreadable');
+    }
+    return this.createFork(sourceTask, messages, checkpointId);
+  }
+
+  private async createFork(sourceTask: Task, forkPoint: string | ContextMessage[], checkpointId?: string): Promise<TaskData> {
     const newTask = await this.prepareTask(undefined, {
       ...sourceTask.task,
       parentId: sourceTask.task.parentId || sourceTask.task.id,
       state: sourceTask.task.state === DefaultTaskState.InProgress ? DefaultTaskState.Todo : sourceTask.task.state,
     });
     await newTask.init();
-    await newTask.forkFrom(sourceTask, messageId);
+    await newTask.forkFrom(sourceTask, forkPoint, checkpointId);
     this.eventManager.sendTaskCreated(newTask.task, true);
 
     return newTask.task;
   }
 
-  async getTasks(): Promise<TaskData[]> {
+  async getTasks(includeArchived = true): Promise<TaskData[]> {
     await this.tasksLoadingPromise;
+
+    for (const taskId of this.deferredTasks.keys()) {
+      if (includeArchived || !this.isTaskArchived(taskId)) {
+        await this.prepareTask(taskId);
+      }
+    }
 
     return Array.from(this.tasks.values())
       .map((task) => task.task)
-      .filter((task) => task.id !== INTERNAL_TASK_ID);
+      .filter((task) => task.id !== INTERNAL_TASK_ID && (includeArchived || !this.isTaskArchived(task.id)));
   }
 
-  async reloadTasks(): Promise<TaskData[]> {
+  async reloadTasks(includeArchived = true): Promise<TaskData[]> {
     await this.tasksLoadingPromise;
 
     if (!this.tasksReloadingPromise) {
@@ -589,12 +718,20 @@ export class Project {
       });
     }
 
-    return this.tasksReloadingPromise;
+    await this.tasksReloadingPromise;
+    return this.getTasks(includeArchived);
   }
 
   private async reloadTasksInternal(): Promise<TaskData[]> {
     const taskIdsOnDisk = await this.getTaskIdsFromDisk();
     const taskIdsOnDiskSet = new Set(taskIdsOnDisk);
+
+    for (const taskId of this.deferredTasks.keys()) {
+      if (!taskIdsOnDiskSet.has(taskId)) {
+        this.deferredTasks.delete(taskId);
+      }
+    }
+    await this.indexTaskMetadata(taskIdsOnDisk);
 
     for (const [taskId, task] of this.tasks) {
       if (taskId === INTERNAL_TASK_ID || taskIdsOnDiskSet.has(taskId)) {
@@ -615,6 +752,9 @@ export class Project {
     for (const taskId of taskIdsOnDisk) {
       const task = this.tasks.get(taskId);
       if (!task) {
+        if (this.isTaskArchived(taskId)) {
+          continue;
+        }
         const newTask = await this.prepareTask(taskId);
         this.eventManager.sendTaskCreated(newTask.task);
         continue;
@@ -630,7 +770,7 @@ export class Project {
       }
     }
 
-    return this.getTasks();
+    return this.getTasks(false);
   }
 
   forEachTask(callback: (task: Task) => void, initializedOnly = true) {
@@ -663,19 +803,45 @@ export class Project {
   }
 
   async close() {
-    await this.startPromise;
+    const track = <T>(stage: string, run: () => T | Promise<T>) => shutdown.track(`project.${stage}`, run, { baseDir: this.baseDir });
+    await track('startup', () => this.startPromise);
     this.startPromise = null;
 
-    await this.extensionManager.dispatchEvent('onProjectStopped', { baseDir: this.baseDir }, this);
+    await track('onProjectStopped', () => this.extensionManager.dispatchEvent('onProjectStopped', { baseDir: this.baseDir }, this));
 
     this.customCommandManager.dispose();
-    await this.fileWatcherManager.dispose();
+    await track('fileWatcher', () => this.fileWatcherManager.dispose());
     this.agentProfileManager.removeProject(this.baseDir);
     this.mcpConfigManager.removeProject(this.baseDir);
-    await this.promptsManager.unwatchProject(this.baseDir);
-    this.extensionManager.stopProjectWatcher(this.baseDir);
-    await Promise.all(Array.from(this.tasks.values()).map((task) => task.close()));
-    await this.gitManager.close(this.baseDir);
+    await track('promptsWatcher', () => this.promptsManager.unwatchProject(this.baseDir));
+    await track('extensionsWatcher', () => this.extensionManager.stopProjectWatcher(this.baseDir));
+    const tasks = Array.from(this.tasks.values());
+    const results = await Promise.allSettled(
+      tasks.map((task) => shutdown.track('task.close', () => task.close(), { baseDir: this.baseDir, taskId: task.taskId })),
+    );
+    const errors: unknown[] = [];
+    results.forEach((result, index) => {
+      if (result.status === 'rejected') {
+        const error: unknown = result.reason;
+        errors.push(error);
+        logger.error('Failed to close task', {
+          baseDir: this.baseDir,
+          taskId: tasks[index].taskId,
+          error: error instanceof Error ? error.message : String(error),
+          stack: error instanceof Error ? error.stack : undefined,
+        });
+      }
+    });
+    try {
+      await track('git', () => this.gitManager.close(this.baseDir));
+    } catch (error) {
+      errors.push(error);
+      logger.error('Failed to close project Git manager', {
+        baseDir: this.baseDir,
+        error: error instanceof Error ? error.message : String(error),
+        stack: error instanceof Error ? error.stack : undefined,
+      });
+    }
 
     // Remove watch-files lock file if it exists
     const lockFilePath = path.join(this.baseDir, AIDER_DESK_WATCH_FILES_LOCK);
@@ -687,6 +853,9 @@ export class Project {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
         logger.warn('Failed to remove watch-files lock file', { lockFilePath, error });
       }
+    }
+    if (errors.length) {
+      throw new AggregateError(errors, `Failed to close project ${this.baseDir}`);
     }
   }
 }

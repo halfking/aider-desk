@@ -1,4 +1,23 @@
 {
+  "fileLink": {
+    "downloadTitle": "Scarica file",
+    "downloadPrompt": "Scaricare questo file?",
+    "download": "Scarica",
+    "copyPath": "Copia percorso del file",
+    "openError": "Impossibile aprire il file. Potrebbe essere mancante o inaccessibile.",
+    "downloadError": "Impossibile scaricare il file. Potrebbe essere mancante o inaccessibile.",
+    "copyError": "Impossibile copiare il percorso del file.",
+    "readonly": "Il download dei file non è disponibile in modalità di sola lettura. Puoi copiare il percorso del file."
+  },
+  "splitButton": {
+    "moreActions": "Altre azioni"
+  },
+  "startup": {
+    "downloading": "Download dell’applicazione…",
+    "starting": "Avvio dell’applicazione…",
+    "error": "Impossibile caricare AiderDesk. Controlla la connessione e riprova.",
+    "retry": "Riprova"
+  },
   "projectTrust": {
     "title": "Ti fidi di questo progetto?",
     "warning": "Questo progetto contiene agenti, server MCP o estensioni. Potrebbero eseguire codice dannoso con i permessi del tuo utente, accedere ai tuoi file e alle tue credenziali, o inviare dati a servizi esterni.",
@@ -67,6 +86,8 @@
     "gitBranches": "Mostra rami Git"
   },
   "common": {
+    "forkBeforeCompaction": "Crea una diramazione prima della compattazione",
+    "restoreContextFailed": "Impossibile ripristinare questo punto di compattazione. Il backup potrebbe essere mancante o illeggibile.",
     "autonomyManual": "Manuale",
     "autonomyGuided": "Guidato",
     "autonomyAutonomous": "Automatico",
@@ -188,6 +209,10 @@
         "3": ".env e .aider.conf.yaml vengono letti anche come avviene con Aider"
       },
       "configureLater": "Puoi anche farlo in seguito nelle Impostazioni.",
+      "modelTitle": "Scegli il tuo modello Aider",
+      "modelDescription": "Scegli il modello principale predefinito per le nuove attività Aider. Automatico seleziona un modello disponibile dai provider configurati. Puoi modificare questi valori in seguito in Impostazioni → Aider.",
+      "advancedSettings": "Impostazioni avanzate (opzionali)",
+      "noModels": "Non ci sono ancora modelli disponibili. Torna indietro per collegare un provider oppure continua con Automatico e configura un provider in seguito nelle Impostazioni.",
       "fineTuneTitle": "Ottimizza Aider (Opzionale)",
       "fineTuneDescription": "Gli utenti avanzati possono configurare impostazioni aggiuntive di Aider e variabili d'ambiente. Questo passaggio è completamente opzionale e può essere saltato senza problemi.",
       "fineTuneNote": "Nota: Queste impostazioni sono per utenti avanzati che desiderano personalizzare il comportamento di Aider. La maggior parte degli utenti può saltare questo passaggio e configurare queste opzioni in seguito nelle Impostazioni, se necessario.",
@@ -285,7 +310,12 @@
     "pasteServerAs": "Incolla il tuo server come:\n\n{{example}}\n\noppure\n\n{{exampleNoParent}}\n\noppure\n\n{{exampleBare}}",
     "invalidConfig": "Configurazione non valida",
     "emptyConfig": "La configurazione non può essere vuota",
-    "configHint": "Puoi aggiungere più server contemporaneamente incollando un oggetto JSON con più configurazioni di server.\n\nPuoi usare ${projectDir} in env e args per fare riferimento alla directory del progetto corrente.",
+    "configHint": "Puoi aggiungere più server contemporaneamente incollando un oggetto JSON con più configurazioni di server.\n\nPuoi usare ${projectDir} in env e args per fare riferimento alla directory del progetto corrente.\n\nUna proprietà \"scope\" opzionale controlla la condivisione del connettore (\"project\", \"task\" o \"global\").",
+    "additionalProperties": "Proprietà aggiuntive",
+    "scopeDescription": "controlla come viene condiviso il processo del server:",
+    "scopeProject": "project (predefinito per i server con comando) — un processo condiviso tra le attività e i worktree del progetto",
+    "scopeTask": "task — un processo isolato per attività/worktree, per i server dipendenti dalla directory di lavoro",
+    "scopeGlobal": "global (predefinito per i server con url) — un processo condiviso tra tutti i progetti",
     "viewExamples": "Vedi esempi"
   },
   "model": {
@@ -530,6 +560,12 @@
     "getApiKeyLink": "Ottieni chiave API LLM",
     "apiKey": "Chiave API"
   },
+  "openLlm": {
+    "docsLink": "Guida alla configurazione di OpenLLM",
+    "baseUrl": "URL di base",
+    "apiKey": "Chiave API",
+    "apiKeyHint": "Lascia vuota la chiave API per usare il daemon locale con accesso effettuato. Per il cloud usa https://www.openllm.sh/v1 con una chiave API."
+  },
   "zaiPlan": {
     "getApiKeyLink": "Ottieni chiave API Z.AI",
     "apiKey": "Chiave API",
@@ -587,6 +623,7 @@
     "openai": "OpenAI",
     "opencode": "OpenCode ZEN",
     "opencode-go": "OpenCode Go",
+    "openllm": "OpenLLM",
     "openai-compatible": "Compatibile con OpenAI",
     "openrouter": "OpenRouter",
     "requesty": "Requesty",
@@ -643,6 +680,20 @@
       "search": {
         "placeholder": "Cerca estensioni..."
       },
+      "filters": "Filtri",
+      "noReadme": "Nessun README disponibile per questa estensione.",
+      "source": {
+        "allSources": "Tutte le origini",
+        "official": "Ufficiale",
+        "community": "Community",
+        "custom": "Personalizzata"
+      },
+      "sources": {
+        "title": "Gestisci origini",
+        "manage": "Gestisci origini",
+        "addRepository": "Aggiungi un repository",
+        "locked": "Bloccato"
+      },
       "capabilities": {
         "all": "Tutte"
       },
@@ -660,8 +711,6 @@
       },
       "by": "di",
       "enabled": "Abilitate",
-      "active": "Attivo",
-      "disabled": "Disabilitato",
       "projectSpecific": "Progetto",
       "totalInstalls": "Installazioni totali",
       "hasDependencies": "Presenza di dipendenze",
@@ -993,7 +1042,16 @@
       "envVarsDocumentation": "Consulta la documentazione per le variabili d'ambiente su",
       "context": "Contesto",
       "addRuleFiles": "Aggiungi file di regola dalla directory <file>.aider-desk/rules</file> del progetto come file di sola lettura.",
-      "confirmBeforeEdit": "Conferma prima di modificare i file"
+      "confirmBeforeEdit": "Conferma prima di modificare i file",
+      "models": "Modelli",
+      "auto": "Auto",
+      "inherited": "Ereditato",
+      "automaticModel": "Automatico",
+      "inheritMainModel": "Eredita dal modello principale",
+      "globalSettings": "Globale",
+      "additionalOptions": "Opzioni Aider aggiuntive",
+      "addRuleFilesLabel": "Includi i file delle regole del progetto",
+      "projectEnvironmentHint": "Le chiavi del progetto sostituiscono le variabili di ambiente globali corrispondenti. Le altre chiavi globali restano disponibili."
     },
     "common": {
       "showSecrets": "Mostra i segreti",
@@ -1177,6 +1235,8 @@
         "all": "Tutte",
         "loading": "Caricamento delle memorie...",
         "empty": "Nessuna memoria trovata.",
+        "search": "Ricerca",
+        "searchPlaceholder": "Filtra le memorie per contenuto...",
         "delete": "Elimina",
         "deleteAllForProject": "Elimina tutte per il progetto",
         "deleteDialogTitle": "Elimina memoria",
@@ -1225,6 +1285,10 @@
       "turn": "Turno {{number}}",
       "userPrompt": "La tua richiesta",
       "assistantReply": "Ultima risposta",
+      "info": "Informazione",
+      "warning": "Avviso",
+      "error": "Errore",
+      "goToLog": "Vai al messaggio di log: {{label}}",
       "emptyPreview": "Nessuna anteprima del testo",
       "goToMessage": "Vai a {{label}} a turno {{number}}"
     },
@@ -1257,7 +1321,7 @@
     "appCrash": {
       "title": "Si è verificato un errore",
       "message": "Si è verificato un errore imprevisto e l'applicazione non può continuare.",
-      "reportIssue": "Ti invitiamo a segnalare il problema su <a>https://github.com/hotovo/aider-desk/issues</a>. Grazie.",
+      "reportIssue": "Ti invitiamo a segnalare il problema su <a>https://github.com/magiksoft/aider-desk/issues</a>. Grazie.",
       "reload": "Ricarica",
       "details": "Dettagli dell'errore",
       "copy": "Copia",
@@ -1435,6 +1499,8 @@
     "largeDiffMessage": "Questo file ha {{count}} righe modificate - il caricamento delle differenze complete potrebbe essere lento.",
     "largeDiffLoad": "Carica differenze",
     "commentsPanel": "Richieste di modifica",
+    "filesPanel": "File",
+    "viewFiles": "Visualizza file",
     "noComments": "Nessuna richiesta di modifica ancora. Clicca su una riga nel visualizzatore delle differenze per aggiungerne una.",
     "editComment": "Modifica",
     "removeComment": "Rimuovi",
@@ -1496,7 +1562,8 @@
     "all": "Tutti",
     "oauth": {
       "connect": "Connetti",
-      "reopen": "Riapri",
+      "reopen": "Riapri accesso",
+      "startOver": "Ricomincia",
       "connected": "Connesso con OAuth",
       "disconnect": "Disconnetti",
       "authorizing": "Completa l'autenticazione nella finestra del browser aperta.",
@@ -1559,7 +1626,10 @@
     "contextCompactingThresholdOff": "Disattivato",
     "contextCompactingThresholdTooltip": "Quando il consumo di token supera questa soglia, la conversazione verrà compattata automaticamente per risparmiare spazio.",
     "contextWindowNotSet": "La finestra di contesto non è impostata per questo modello, quindi la compattazione automatica non funzionerà. È possibile impostare manualmente il valore della finestra di contesto nella Libreria dei modelli.",
-    "thresholdTokens": "Token di soglia"
+    "thresholdTokens": "Token di soglia",
+    "compactConversation": "Compatta conversazione",
+    "compact": "Compatta",
+    "smartCompact": "Compattazione intelligente"
   },
   "commandOutput": {
     "command": "Comando"
@@ -1574,6 +1644,9 @@
     "cacheReadTokens": "Token di lettura cache"
   },
   "compaction": {
+    "smartResult": "Compattazione intelligente al livello {{level}}: ~{{before}} → ~{{after}} token (risparmiati ~{{saved}}).",
+    "smartTargetMissed": "La soglia di {{threshold}} token è ancora superata dopo aver provato il livello massimo.",
+    "smartHeadroomMissed": "Entro la soglia di compattazione, ma ancora sopra l’obiettivo di {{target}} token dopo aver provato il livello massimo.",
     "fileEdited": "File modificato (contesto compattato)"
   },
   "thinkingAnswer": {
@@ -1777,7 +1850,7 @@
     "oldValue": "Valore precedente",
     "newValue": "Nuovo valore",
     "error": "Errore: {{message}}",
-    "reportIssue": "Segnala un problema su https://github.com/hotovo/aider-desk/issues.",
+    "reportIssue": "Segnala un problema su https://github.com/magiksoft/aider-desk/issues.",
     "sideBySide": "Accanto",
     "unified": "Unito",
     "compact": "Compatto",
@@ -1800,27 +1873,28 @@
     "autonomyAutonomousTooltip": "Modalità autonoma: l'agente pianifica ed esegue senza interruzioni fino al completamento del compito. Ideale per compiti affidabili in cui desideri allontanarti.",
     "autonomyLockTooltip": "Il blocco mantiene la modalità di autonomia corrente per i compiti creati di recente",
     "placeholders": {
-      "0": "Aggiorna la classe UserValidator per aggiungere la convalida del formato email...",
-      "1": "Correggi la perdita di memoria in DataProcessor.processBatch() chiudendo...",
-      "2": "Aggiungi la gestione degli errori a PaymentService.chargeCard() con una corretta...",
-      "3": "Crea un componente React UserProfileCard con interfaccia props...",
-      "4": "Ottimizza la query SQL in UserRepository.findByEmail() aggiungendo...",
-      "5": "Aggiungi test unitari per AuthController.login() usando Jest e...",
-      "6": "Implementa il metodo mancante handleResize() in ChartComponent...",
-      "7": "Aggiorna package.json per aggiungere la dipendenza TypeScript e configurare...",
-      "8": "Aggiungi la convalida degli input alla funzione handleSubmit di ContactForm...",
-      "9": "Correggi il bug in calculateTotal() in cui i valori decimali vengono...",
-      "10": "Aggiungi il logging al middleware API usando Winston per le richieste...",
-      "11": "Crea un Dockerfile per l'applicazione Node.js con build multi-stage...",
-      "12": "Aggiungi un middleware di rate limiting all'endpoint /api/users utilizzando...",
-      "13": "Implementa la funzione deleteTodo() mancante in TodoService...",
-      "14": "Aggiungi interfacce TypeScript per gli oggetti di risposta API in...",
-      "15": "Correggi il problema CSS in cui il menu mobile non viene visualizzato...",
-      "16": "Aggiungi la convalida delle variabili d'ambiente usando dotenv e...",
-      "17": "Crea una migrazione del database per aggiungere la colonna 'last_login' a...",
-      "18": "Aggiungi i boundary degli errori all'app React per intercettare i componenti...",
-      "19": "Implementa la logica di paginazione in fetchProducts di ProductList..."
+      "0": "Correggi il test fallito in auth.service.spec.ts e spiega la causa principale...",
+      "1": "Rivedi il mio ultimo commit alla ricerca di bug e suggerisci miglioramenti...",
+      "2": "/handoff implementa gli unit test",
+      "3": "/compact assicurati di ricordare il flusso di autenticazione aggiornato",
+      "4": "Analizza questo stack trace, trova la causa principale e correggila...",
+      "5": "/skill:code-review-excellence ultimo commit",
+      "6": "/create-agent crea un nuovo agente che si occupi di eseguire code review",
+      "7": "/create-extension voglio un'estensione in questo progetto che...",
+      "8": "/create-extension costruiamo il seguente flusso di lavoro per il mio caso d'uso: ...",
+      "9": "Aggiungi src/api al contesto in sola lettura e analizza il flusso di autenticazione...",
+      "10": "Crea un comando personalizzato che esegua il lint e corregga automaticamente al salvataggio...",
+      "11": "Implementa la modalità scura con rilevamento delle preferenze di sistema...",
+      "12": "Aggiorna le dipendenze all'ultima versione e correggi le modifiche incompatibili...",
+      "13": "Aggiungi un middleware di rate limiting a /api/users...",
+      "14": "Allega uno screenshot e ricrea questa UI come componente React...",
+      "15": "Scrivi una migrazione che aggiunga la colonna last_login alla tabella users...",
+      "16": "Ottimizza la query lenta in findByEmail e aggiungi un indice...",
+      "17": "Configura un workflow GitHub Actions per typecheck e test...",
+      "18": "Genera il JSDoc per le API pubbliche in src/services/...",
+      "19": "Correggi l'errore CORS quando chiami l'API dal frontend..."
     },
+    "chatPlaceholder": "Rispondi, affina o metti in coda un follow-up...",
     "questionPlaceholder": "...o suggerisci qualcos'altro",
     "queueTitle": "Richieste in coda",
     "queuedPrompt": "In coda",
@@ -1995,6 +2069,7 @@
       "costBreakdown": "Dettaglio costi",
       "messageBreakdown": "Dettaglio messaggi",
       "modelUsageDistribution": "Distribuzione utilizzo modelli",
+      "modelCostDistribution": "Distribuzione dei costi per modello",
       "inputTokens": "Token di input",
       "outputTokens": "Token di output",
       "noData": "Nessun dato disponibile per il periodo selezionato",
@@ -2031,6 +2106,10 @@
     "copyOutput": "Copia output del terminale nella richiesta",
     "minimize": "Minimizza terminale",
     "addTerminal": "Aggiungi nuovo terminale"
+  },
+  "projectTabs": {
+    "confirmCloseTitle": "Chiudi progetto",
+    "confirmCloseMessage": "Sei sicuro di voler chiudere \"{{project}}\"?"
   },
   "contextMenu": {
     "copy": "Copia",
@@ -2261,6 +2340,9 @@
     "caCertPathPlaceholder": "/percorso/a/ca.pem"
   },
   "git": {
+    "conflictsDescription": "Sono stati rilevati conflitti nei seguenti file. Risolvili manualmente o con l’aiuto dell’agente IA.",
+    "smartCheckout": "Checkout intelligente",
+    "smartCheckoutMessage": "Le modifiche locali impediscono il passaggio a {{branch}}. Il checkout intelligente salva temporaneamente in uno stash le modifiche ai file tracciati e non tracciati, cambia branch e le riapplica. Alcune modifiche potrebbero non essere più in staging. Eventuali conflitti possono essere risolti sul branch di destinazione.",
     "askpass": {
       "passwordTitle": "Autenticazione Git",
       "usernameTitle": "Nome utente Git",
@@ -2331,6 +2413,7 @@
     "behindCommits_other": "{{count}} commit in ritardo",
     "recentBranches": "Recenti",
     "checkoutBranch": "Checkout '{{branch}}'",
+    "copyBranchName": "Copia nome del ramo",
     "newBranchFrom": "Nuovo ramo da '{{branch}}'...",
     "createWorktreeFrom": "Crea una copia di lavoro da '{{branch}}'",
     "mergeBranchInto": "Unisci '{{branch}}' in '{{current}}'",

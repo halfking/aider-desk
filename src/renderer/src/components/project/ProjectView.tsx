@@ -58,6 +58,12 @@ export const ProjectView = ({ projectDir, isProjectActive = false, initialTaskId
   const settingsLoaded = useSettingsStore((state) => !!state.settings);
   const { projectSettings } = useProjectSettings();
   const api = useApi();
+  const [storedShowArchived, setShowArchived] = useLocalStorage(`task-sidebar-show-archived-${projectDir}`, false);
+  const showArchived = storedShowArchived ?? false;
+  const showArchivedRef = useRef(showArchived);
+  useEffect(() => {
+    showArchivedRef.current = showArchived;
+  }, [showArchived]);
   const { TASK_HOTKEYS, PROJECT_HOTKEYS } = useConfiguredHotkeys();
   const { isMobile } = useResponsive();
   const setItemsProvider = useCommandPaletteStore((state) => state.setItemsProvider);
@@ -79,6 +85,7 @@ export const ProjectView = ({ projectDir, isProjectActive = false, initialTaskId
   const taskSidebarRef = useRef<TaskSidebarRef>(null);
   const taskContentRef = useRef<HTMLDivElement>(null);
   const creatingTaskRef = useRef(false);
+  const archivedTasksRequestedRef = useRef(false);
   const hasActivatedTaskRef = useRef(false);
   const startupAppliedRef = useRef(false);
   const activeTask = activeTaskId ? optimisticTasks.find((task) => task.id === activeTaskId) : null;
@@ -137,27 +144,28 @@ export const ProjectView = ({ projectDir, isProjectActive = false, initialTaskId
         return;
       }
 
+      const targetParentId = parentId || null;
+      const existingNewTask = tasks.find((task) => !task.createdAt && task.parentId === targetParentId);
+      if (existingNewTask) {
+        if (activeTaskId === existingNewTask.id) {
+          focusActiveTaskPrompt();
+          return;
+        }
+        activateTask(existingNewTask.id);
+        return;
+      }
+
+      const createOptions = parentId ? { parentId } : undefined;
       creatingTaskRef.current = true;
 
       try {
-        const existingNewTask = tasks.find((task) => !task.createdAt && task.parentId === (parentId || null));
-        if (existingNewTask) {
-          if (activeTaskId === existingNewTask.id) {
-            focusActiveTaskPrompt();
-            return;
-          }
-          activateTask(existingNewTask.id);
-          return;
-        }
-
-        const newTask = await api.createNewTask(projectDir, parentId ? { parentId } : undefined);
+        const newTask = await api.createNewTask(projectDir, createOptions);
         activateTask(newTask.id, false, true);
       } catch (error) {
         // eslint-disable-next-line no-console
         console.error('Failed to create new task:', error);
-      } finally {
-        creatingTaskRef.current = false;
       }
+      creatingTaskRef.current = false;
     },
     [starting, tasksLoading, tasks, api, projectDir, activateTask, activeTaskId, focusActiveTaskPrompt],
   );
@@ -181,7 +189,15 @@ export const ProjectView = ({ projectDir, isProjectActive = false, initialTaskId
     async (tasks: TaskData[]) => {
       // Check if URL specifies a task to activate
       if (initialTaskId) {
-        const initialTask = tasks.find((task) => task.id === initialTaskId);
+        let initialTask = tasks.find((task) => task.id === initialTaskId);
+        if (!initialTask) {
+          archivedTasksRequestedRef.current = true;
+          showArchivedRef.current = true;
+          setShowArchived(true);
+          const allTasks = await api.getTasks(projectDir, true);
+          setProjectTasks(projectDir, allTasks);
+          initialTask = allTasks.find((task) => task.id === initialTaskId);
+        }
         if (initialTask) {
           activateTask(initialTask.id);
           return;
@@ -198,11 +214,9 @@ export const ProjectView = ({ projectDir, isProjectActive = false, initialTaskId
             startupTask = existingNewTask;
           } else if (!creatingTaskRef.current) {
             creatingTaskRef.current = true;
-            try {
-              startupTask = await api.createNewTask(projectDir);
-            } finally {
+            startupTask = await api.createNewTask(projectDir).finally(() => {
               creatingTaskRef.current = false;
-            }
+            });
           }
           break;
         }
@@ -214,11 +228,9 @@ export const ProjectView = ({ projectDir, isProjectActive = false, initialTaskId
               startupTask = existingNewTask;
             } else if (!creatingTaskRef.current) {
               creatingTaskRef.current = true;
-              try {
-                startupTask = await api.createNewTask(projectDir);
-              } finally {
+              startupTask = await api.createNewTask(projectDir).finally(() => {
                 creatingTaskRef.current = false;
-              }
+              });
             }
           }
           break;
@@ -231,7 +243,7 @@ export const ProjectView = ({ projectDir, isProjectActive = false, initialTaskId
         activateTask(startupTask.id);
       }
     },
-    [initialTaskId, startupMode, api, projectDir, activateTask],
+    [initialTaskId, startupMode, api, projectDir, activateTask, setShowArchived],
   );
 
   useEffect(() => {
@@ -259,7 +271,18 @@ export const ProjectView = ({ projectDir, isProjectActive = false, initialTaskId
       if (existingTask && getTaskDir(existingTask) !== getTaskDir(taskData)) {
         releaseTaskFiles(taskData.id);
       }
-      updateProjectTask(projectDir, taskData);
+      addProjectTask(projectDir, taskData);
+      if ((!existingTask || existingTask.archived) && !taskData.archived) {
+        const refreshTasks = async () => {
+          try {
+            const tasks = await api.getTasks(projectDir, showArchivedRef.current);
+            setProjectTasks(projectDir, tasks);
+          } catch (error) {
+            showErrorNotification(error instanceof Error ? error.message : String(error));
+          }
+        };
+        void refreshTasks();
+      }
     };
 
     const handleTaskStarted = (taskData: TaskData) => {
@@ -313,7 +336,9 @@ export const ProjectView = ({ projectDir, isProjectActive = false, initialTaskId
 
         // Load tasks
         setTasksLoading(true);
-        const tasks = await api.getTasks(projectDir);
+        const includeArchived = showArchivedRef.current;
+        archivedTasksRequestedRef.current = includeArchived;
+        const tasks = await api.getTasks(projectDir, includeArchived);
         setProjectTasks(projectDir, tasks);
         setTasksLoading(false);
 
@@ -356,6 +381,36 @@ export const ProjectView = ({ projectDir, isProjectActive = false, initialTaskId
       cleanupProjectCache(projectDir);
     };
   }, [activateTask, api, projectDir, handleStartupMode]);
+
+  useEffect(() => {
+    if (!showArchived) {
+      archivedTasksRequestedRef.current = false;
+      return;
+    }
+    if (starting || tasksLoading || archivedTasksRequestedRef.current) {
+      return;
+    }
+
+    archivedTasksRequestedRef.current = true;
+    let cancelled = false;
+    const loadArchivedTasks = async () => {
+      try {
+        const tasks = await api.getTasks(projectDir, true);
+        if (!cancelled) {
+          setProjectTasks(projectDir, tasks);
+        }
+      } catch (error) {
+        if (!cancelled) {
+          showErrorNotification(error instanceof Error ? error.message : String(error));
+        }
+      }
+    };
+    void loadArchivedTasks();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [api, projectDir, showArchived, starting, tasksLoading]);
 
   // Startup-on-first-activation: background projects do not load any task until they are first
   // activated, then the configured startup mode is applied once (also serving as a self-healing
@@ -565,6 +620,7 @@ export const ProjectView = ({ projectDir, isProjectActive = false, initialTaskId
           id: `task.switch.${projectDir}.${task.id}`,
           label: task.name,
           state: task.state,
+          projectDir,
           archived: task.archived,
           type: PaletteItemType.Task,
           action: () => handleTaskSelect(task.id),
@@ -609,7 +665,13 @@ export const ProjectView = ({ projectDir, isProjectActive = false, initialTaskId
         type: PaletteItemType.Action,
         action: () => invokeAction(`task.mode.${mode.name}`),
       }));
-      return [...tasks, ...files, ...siblingAction, ...pinAction, ...customModeActions];
+      const archivedAction: PaletteItem = {
+        id: showArchived ? 'task.hideArchived' : 'task.showArchived',
+        label: t(showArchived ? 'uiActions.hideArchivedTasks' : 'uiActions.showArchivedTasks'),
+        type: PaletteItemType.Action,
+        action: () => invokeAction(showArchived ? 'task.hideArchived' : 'task.showArchived'),
+      };
+      return [...tasks, ...files, ...siblingAction, ...pinAction, ...customModeActions, archivedAction];
     });
   }, [
     isProjectActive,
@@ -625,6 +687,7 @@ export const ProjectView = ({ projectDir, isProjectActive = false, initialTaskId
     t,
     projectDir,
     customModes,
+    showArchived,
   ]);
 
   useEffect(() => {
@@ -689,20 +752,15 @@ export const ProjectView = ({ projectDir, isProjectActive = false, initialTaskId
 
   const handleUpdateOptimisticTaskState = useCallback(
     (taskId: string, taskState: string) => {
-      startTransition(() => {
-        setOptimisticTasks((prev) =>
-          prev.map((task) =>
-            task.id === taskId
-              ? {
-                  ...task,
-                  state: taskState,
-                }
-              : task,
-          ),
-        );
-      });
+      const task = useProjectStore
+        .getState()
+        .projectTasksMap.get(projectDir)
+        ?.find((task) => task.id === taskId);
+      if (task) {
+        updateProjectTask(projectDir, { ...task, state: taskState });
+      }
     },
-    [setOptimisticTasks],
+    [projectDir],
   );
 
   useEffect(() => {
@@ -712,6 +770,8 @@ export const ProjectView = ({ projectDir, isProjectActive = false, initialTaskId
 
     const actions: Record<string, () => void> = {
       'task.new': () => void createNewTask(),
+      'task.showArchived': () => setShowArchived(true),
+      'task.hideArchived': () => setShowArchived(false),
       'task.newSubtask': () => {
         if (activeTaskId) {
           void createNewTask(activeTaskId);
@@ -879,6 +939,7 @@ export const ProjectView = ({ projectDir, isProjectActive = false, initialTaskId
     handleUpdateOptimisticTaskState,
     optimisticTasks,
     customModes,
+    setShowArchived,
   ]);
 
   if (!projectSettings || !settingsLoaded) {
@@ -886,7 +947,7 @@ export const ProjectView = ({ projectDir, isProjectActive = false, initialTaskId
   }
 
   return (
-    <TasksProvider baseDir={projectDir} tasks={tasks} activeTaskId={activeTaskId}>
+    <TasksProvider baseDir={projectDir} tasks={tasks} activeTaskId={activeTaskId} showArchived={showArchived}>
       <ExtensionsProvider projectDir={projectDir} agentProfile={agentProfile} activateTask={activateTask}>
         <div className="h-full w-full bg-gradient-to-b from-bg-primary to-bg-primary-light relative">
           {isProjectActive && (
@@ -903,6 +964,9 @@ export const ProjectView = ({ projectDir, isProjectActive = false, initialTaskId
 
           {(isTaskSidebarOpen || !isMobile) && (
             <TaskSidebar
+              projectDir={projectDir}
+              showArchived={showArchived}
+              onShowArchivedChange={setShowArchived}
               ref={taskSidebarRef}
               loading={tasksLoading}
               tasks={optimisticTasks}

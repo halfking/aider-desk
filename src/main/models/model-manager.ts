@@ -1,6 +1,7 @@
 import { promises as fs } from 'fs';
 import path from 'path';
 
+import { resolveAiderSettings } from '@common/aider';
 import { AVAILABLE_PROVIDERS, getDefaultProviderParams, LlmProvider, LlmProviderName } from '@common/agent';
 import { ProviderDefinition, ProviderToolApprovalHandler } from '@common/extensions';
 import {
@@ -22,6 +23,7 @@ import { resolveStreamingConfig } from '@common/streaming';
 
 import { anthropicProviderStrategy } from './providers/anthropic';
 import { anthropicCompatibleProviderStrategy } from './providers/anthropic-compatible';
+import { atlasCloudProviderStrategy } from './providers/atlascloud';
 import { azureProviderStrategy } from './providers/azure';
 import { bedrockProviderStrategy } from './providers/bedrock';
 import { cerebrasProviderStrategy } from './providers/cerebras';
@@ -43,6 +45,7 @@ import { openaiProviderStrategy } from './providers/openai';
 import { openaiCompatibleProviderStrategy } from './providers/openai-compatible';
 import { opencodeProviderStrategy } from './providers/opencode';
 import { opencodeGoProviderStrategy } from './providers/opencode-go';
+import { openLlmProviderStrategy } from './providers/openllm';
 import { openrouterProviderStrategy } from './providers/openrouter';
 import { requestyProviderStrategy } from './providers/requesty';
 import { syntheticProviderStrategy } from './providers/synthetic';
@@ -108,6 +111,7 @@ export class ModelManager {
   private providerRegistry: LlmProviderRegistry = {
     anthropic: anthropicProviderStrategy,
     'anthropic-compatible': anthropicCompatibleProviderStrategy,
+    atlascloud: atlasCloudProviderStrategy,
     azure: azureProviderStrategy,
     bedrock: bedrockProviderStrategy,
     cerebras: cerebrasProviderStrategy,
@@ -129,6 +133,7 @@ export class ModelManager {
     'openai-compatible': openaiCompatibleProviderStrategy,
     opencode: opencodeProviderStrategy,
     'opencode-go': opencodeGoProviderStrategy,
+    openllm: openLlmProviderStrategy,
     openrouter: openrouterProviderStrategy,
     requesty: requestyProviderStrategy,
     synthetic: syntheticProviderStrategy,
@@ -754,7 +759,12 @@ export class ModelManager {
       };
     }
 
-    return strategy.getAiderMapping(provider, modelId, this.store.getSettings(), projectDir);
+    return strategy.getAiderMapping(
+      provider,
+      modelId,
+      resolveAiderSettings(this.store.getSettings(), this.store.getProjectSettings(projectDir).aider),
+      projectDir,
+    );
   }
 
   getModelSettings(providerId: string, modelId: string, useModelInfoFallback = false): Model | undefined {

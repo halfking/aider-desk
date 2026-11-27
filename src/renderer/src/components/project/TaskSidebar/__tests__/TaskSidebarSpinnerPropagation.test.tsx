@@ -50,7 +50,8 @@ vi.mock('@/stores/taskStore', () => ({
 }));
 
 // Mock useExtensions hook
-vi.mock('@/contexts/ExtensionsContext', () => ({
+vi.mock('@/contexts/ExtensionsContext', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/contexts/ExtensionsContext')>()),
   useExtensions: vi.fn(() => ({
     componentProps: {
       projectDir: '/test/project',
@@ -92,7 +93,19 @@ describe('TaskSidebar spinner propagation', () => {
   });
 
   const renderSidebar = (tasks: TaskData[]) =>
-    render(<TaskSidebar loading={false} tasks={tasks} activeTaskId="parent-1" onTaskSelect={vi.fn()} isCollapsed={false} onToggleCollapse={vi.fn()} />);
+    render(
+      <TaskSidebar
+        projectDir="/test/project"
+        showArchived={false}
+        onShowArchivedChange={vi.fn()}
+        loading={false}
+        tasks={tasks}
+        activeTaskId="parent-1"
+        onTaskSelect={vi.fn()}
+        isCollapsed={false}
+        onToggleCollapse={vi.fn()}
+      />,
+    );
 
   it('shows spinner on collapsed parent of in-progress subtask', () => {
     const tasks = [

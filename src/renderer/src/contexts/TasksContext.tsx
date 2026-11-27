@@ -23,18 +23,9 @@ const RESYNC_MIN_INTERVAL_MS = 3000;
 interface TaskEventSubscriberProps {
   baseDir: string;
   taskId: string;
-  state?: string;
 }
 
-const TaskEventSubscriber = memo(function TaskEventSubscriber({ baseDir, taskId, state }: TaskEventSubscriberProps) {
-  const previousState = usePrevious(state);
-
-  useEffect(() => {
-    if (previousState === DefaultTaskState.InProgress && state !== DefaultTaskState.InProgress) {
-      setMessages(taskId, (prevMessages) => prevMessages.filter((message) => !isLoadingMessage(message)));
-    }
-  }, [previousState, state, taskId]);
-
+const TaskEventSubscriber = memo(function TaskEventSubscriber({ baseDir, taskId }: TaskEventSubscriberProps) {
   useTaskResponseHandlers(baseDir, taskId);
   useTaskToolHandlers(baseDir, taskId);
   useTaskLogHandlers(baseDir, taskId);
@@ -59,12 +50,19 @@ const TaskEventSubscriberWrapper = memo(function TaskEventSubscriberWrapper({
 }) {
   const loaded = useTaskLoaded(taskId);
   const inProgress = state === DefaultTaskState.InProgress;
+  const previousState = usePrevious(state);
+
+  useEffect(() => {
+    if (previousState === DefaultTaskState.InProgress && !inProgress) {
+      setMessages(taskId, (prevMessages) => prevMessages.filter((message) => !isLoadingMessage(message)));
+    }
+  }, [previousState, inProgress, taskId]);
 
   if (!isActive && !inProgress && !loaded) {
     return null;
   }
 
-  return <TaskEventSubscriber baseDir={baseDir} taskId={taskId} state={state} />;
+  return <TaskEventSubscriber baseDir={baseDir} taskId={taskId} />;
 });
 
 TaskEventSubscriberWrapper.displayName = 'TaskEventSubscriberWrapper';
@@ -91,10 +89,11 @@ type Props = {
   baseDir: string;
   tasks: TaskData[];
   activeTaskId?: string | null;
+  showArchived?: boolean;
   children: ReactNode;
 };
 
-export const TasksProvider = ({ baseDir, tasks, activeTaskId, children }: Props) => {
+export const TasksProvider = ({ baseDir, tasks, activeTaskId, showArchived = false, children }: Props) => {
   const taskActions = useTaskActions({ baseDir });
   const api = useApi();
   const inactivityCheckIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
@@ -159,7 +158,7 @@ export const TasksProvider = ({ baseDir, tasks, activeTaskId, children }: Props)
     lastResyncAtRef.current = now;
 
     try {
-      const actualTasks = await api.getTasks(baseDir);
+      const actualTasks = await api.getTasks(baseDir, showArchived);
       setProjectTasks(baseDir, actualTasks);
 
       const taskStateMap = useTaskStore.getState().taskStateMap;
@@ -168,7 +167,7 @@ export const TasksProvider = ({ baseDir, tasks, activeTaskId, children }: Props)
       // eslint-disable-next-line no-console
       console.error('Failed to resync state after reconnect:', error);
     }
-  }, [api, baseDir, taskActions]);
+  }, [api, baseDir, taskActions, showArchived]);
 
   useEffect(() => {
     return api.addSocketReconnectListener(() => {

@@ -2,6 +2,8 @@ import { createServer } from 'http';
 
 import type { WindowManager } from '@/window-manager';
 
+import { shutdown } from '@/shutdown';
+import { getElectronApp } from '@/app';
 import { AgentProfileManager, McpConfigManager, McpManager } from '@/agent';
 import { CloudflareTunnelManager, ServerController } from '@/server';
 import { ConnectorManager } from '@/connector';
@@ -22,6 +24,7 @@ import { NetworkManager } from '@/network-manager';
 import { EventsHandler } from '@/events-handler';
 import { PromptsManager } from '@/prompts';
 import { PythonDependenciesInstaller } from '@/python-dependencies-installer';
+import { startEventLoopMonitor, stopEventLoopMonitor } from '@/diagnostics';
 
 export interface ManagersResult {
   eventsHandler: EventsHandler;
@@ -76,6 +79,9 @@ export const initManagers = async (store: Store, windowManager?: WindowManager):
   // Initialize data manager
   const dataManager = new DataManager();
   dataManager.init();
+
+  // Opt-in diagnostics (AIDER_DESK_DIAGNOSTICS=true); no-op otherwise
+  startEventLoopMonitor();
 
   // Initialize memory manager (non-blocking - heavy operation with lazy loading)
   const memoryManager = new MemoryManager(store);
@@ -169,37 +175,59 @@ export const initManagers = async (store: Store, windowManager?: WindowManager):
   httpServer.listen(SERVER_PORT);
   logger.info(`AiderDesk headless server listening on http://localhost:${SERVER_PORT}`);
 
-  let cleanedUp = false;
-  const cleanup = async (): Promise<void> => {
-    if (cleanedUp) {
-      return;
-    }
-
+  let cleanupPromise: Promise<void> | undefined;
+  const performCleanup = async (): Promise<void> => {
     try {
-      cloudflareTunnelManager.stop();
-      terminalManager.close();
-      versionsManager.destroy();
-      dataManager.close();
+      const cleanupActions = [
+        { manager: 'cloudflareTunnelManager', run: () => cloudflareTunnelManager.stop() },
+        { manager: 'terminalManager', run: () => terminalManager.close() },
+        { manager: 'versionsManager', run: () => versionsManager.destroy() },
+        { manager: 'connectorManager', run: () => connectorManager.close() },
+        { manager: 'serverController', run: () => serverController.close() },
+        { manager: 'projectManager', run: () => projectManager.close() },
+        { manager: 'mcpManager', run: () => mcpManager.close() },
+        { manager: 'mcpConfigManager', run: () => mcpConfigManager.dispose() },
+        { manager: 'agentProfileManager', run: () => agentProfileManager.dispose() },
+        { manager: 'promptsManager', run: () => promptsManager.dispose() },
+        { manager: 'gitAskpassManager', run: () => gitAskpassManager.close() },
+      ];
+      await Promise.allSettled(cleanupActions.map((action) => shutdown.track(action.manager, action.run, { manager: action.manager })));
 
-      await Promise.all([
-        connectorManager.close(),
-        serverController.close(),
-        projectManager.close(),
-        mcpManager.close(),
-        mcpConfigManager.dispose(),
-        telemetryManager.destroy(),
-        agentProfileManager.dispose(),
-        promptsManager.dispose(),
-        extensionManager.dispose(),
-        gitAskpassManager.close(),
-      ]);
+      if (shutdown.timedOut) {
+        return;
+      }
+
+      // Dispose extensions after projects are closed so project/task shutdown events (onProjectStopped, onTaskClosed, onInterrupted)
+      // can still be delivered to extensions; disposing earlier would leave dispatchEvent callers waiting on waitForInit forever.
+      await shutdown.track('extensionManager', () => extensionManager.dispose(), { manager: 'extensionManager' });
+      if (shutdown.timedOut) {
+        return;
+      }
+
+      await shutdown.track('telemetryManager', () => telemetryManager.destroy(), { manager: 'telemetryManager' }).catch(() => undefined);
+      if (shutdown.timedOut) {
+        return;
+      }
+      await shutdown.track('dataManager', () => dataManager.close(), { manager: 'dataManager' });
+      stopEventLoopMonitor();
     } catch (error) {
       logger.error('Error during cleanup:', {
         error: error instanceof Error ? error.message : String(error),
+        stack: error instanceof Error ? error.stack : undefined,
       });
     }
+  };
 
-    cleanedUp = true;
+  const cleanup = (): Promise<void> => {
+    cleanupPromise ??= shutdown.run(performCleanup, () => {
+      const app = getElectronApp();
+      if (app) {
+        app.exit(0);
+      } else {
+        process.exit(0);
+      }
+    });
+    return cleanupPromise;
   };
 
   // Handle process signals

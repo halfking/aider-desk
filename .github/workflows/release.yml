@@ -3,6 +3,11 @@ name: Release Full
 on:
   workflow_dispatch: # Manual trigger
 
+# Skip the onnxruntime-node GPU package download (embeddings run on CPU; onnxruntime-node
+# 1.30+ fetches a ~270 MB CUDA EP from NuGet by default on linux/x64 and fails fatally if unreachable)
+env:
+  ONNXRUNTIME_NODE_INSTALL: skip
+
 jobs:
   release-linux:
     name: Release Linux packages
@@ -263,6 +268,9 @@ jobs:
           path: dist/latest-mac.yml
 
   release-docker:
+    permissions:
+      contents: read
+      packages: write
     name: Release Docker image
     runs-on: ubuntu-latest
     env:

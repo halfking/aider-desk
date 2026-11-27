@@ -2,6 +2,8 @@ import fs from 'fs/promises';
 import path from 'path';
 import { homedir } from 'os';
 
+import { resolveAiderSettings } from '@common/aider';
+import { mergeTaskStateDefinitions } from '@common/task-states';
 import {
   AgentProfile,
   AIDER_COMMANDS,
@@ -20,8 +22,10 @@ import {
   FileEdit,
   BranchInfo,
   GitSyncCommits,
+  GitCheckoutResult,
   LogData,
   LogLevel,
+  LogAction,
   MergeState,
   MessageRole,
   Mode,
@@ -86,8 +90,9 @@ import type { ToolContent, JSONValue } from '@common/types';
 import type { RegisteredCommand } from '@/extensions/extension-manager';
 import type { WatchHandle } from '@/file-watcher-manager';
 import type { SmartCompactionPassSelection } from '@/agent/smart-compaction';
-import type { ContextGenerationOptions, ContextGenerationResult, SmartCompactionOptions } from '@common/extensions';
+import type { ContextGenerationOptions, ContextGenerationResult } from '@common/extensions';
 
+import { shutdown } from '@/shutdown';
 import { translate } from '@/utils/i18n';
 import { ExtensionEventMap, ExtensionManager } from '@/extensions/extension-manager';
 import { getAllFiles, isValidProjectFile } from '@/utils/file-system';
@@ -98,10 +103,11 @@ import {
   AIDER_DESK_TASKS_DIR,
   AIDER_DESK_TMP_DIR,
   AIDER_DESK_TODOS_FILE,
+  DISABLE_RECOVERY,
   WORKTREE_BRANCH_PREFIX,
 } from '@/constants';
 import { Agent, AgentProfileManager, McpConfigManager, McpManager } from '@/agent';
-import { DurabilityManager } from '@/agent/durability/durability-manager';
+import { DurabilityManager, LIVENESS_STALE_MS } from '@/agent/durability/durability-manager';
 import { safeJsonStringify } from '@/agent/utils';
 import { createSubagentPromptContext, findEnabledSubagent, runSubagentTask } from '@/agent/subagent';
 import { Connector } from '@/connector';
@@ -114,7 +120,7 @@ import { CustomCommandManager, ShellCommandError } from '@/custom-commands';
 import { TelemetryManager } from '@/telemetry';
 import { EventManager } from '@/events';
 import { execWithShellPath, getEnvironmentVariablesForAider, isDirectory } from '@/utils';
-import { ContextManager } from '@/task/context-manager';
+import { ContextManager, getMaxReferencedCheckpointId } from '@/task/context-manager';
 import { Project } from '@/project';
 import { AiderManager } from '@/task/aider-manager';
 import { SkillManager } from '@/skills/skill-manager';
@@ -124,7 +130,14 @@ import { getElectronApp } from '@/app';
 import { PromptsManager } from '@/prompts';
 import { PythonDependenciesInstaller } from '@/python-dependencies-installer';
 import { getNetworkEnvVars } from '@/network-manager';
-import { CompactionLevel, extractSummary, smartCompactMessages } from '@/agent/compaction';
+import {
+  CompactionLevel,
+  extractSummary,
+  formatSmartCompactionResult,
+  smartCompactMessages,
+  smartCompactToTokenTarget,
+  type TaskSmartCompactionOptions,
+} from '@/agent/compaction';
 
 export const INTERNAL_TASK_ID = 'internal';
 export const RESPONSE_CHUNK_FLUSH_INTERVAL_MS = 10;
@@ -158,7 +171,10 @@ const getTaskFinishedNotificationText = (task: TaskData) => {
 
 export class Task {
   private initialized = false;
+  private recoveryWaitTimer?: NodeJS.Timeout;
+  private cancelRecoveryWait?: () => void;
   private initPromise: Promise<void> | null = null;
+  private worktreeSetupPromise: Promise<void> | null = null;
   private connectors: Connector[] = [];
   private currentQuestion: QuestionData | null = null;
   private currentQuestionResolves: ((answer: [string, string | undefined]) => void)[] = [];
@@ -220,6 +236,7 @@ export class Task {
     private readonly extensionManager: ExtensionManager,
     private readonly pythonInstaller: PythonDependenciesInstaller,
     initialTaskData?: Partial<TaskData>,
+    taskDataLoaded = false,
   ) {
     this.task = {
       ...EMPTY_TASK_DATA,
@@ -253,7 +270,7 @@ export class Task {
     };
     this.aiderManager = new AiderManager(this, this.store, this.modelManager, this.eventManager, () => this.connectors, this.pythonInstaller);
 
-    this.taskDataLoadPromise = this.loadTaskData();
+    this.taskDataLoadPromise = taskDataLoaded ? Promise.resolve() : this.loadTaskData();
   }
 
   public async waitForTaskDataLoad(): Promise<void> {
@@ -588,9 +605,10 @@ export class Task {
       return;
     }
 
-    this.initPromise = this.initInternal(readonly);
+    this.initPromise = this.initInternal(readonly).finally(() => {
+      this.initPromise = null;
+    });
     await this.initPromise;
-    this.initPromise = null;
   }
 
   private async initInternal(readonly: boolean) {
@@ -627,11 +645,6 @@ export class Task {
           taskId: this.taskId,
           worktreePath: this.task.worktree.path,
         });
-      } else {
-        // Create a default worktree for this task
-        await this.initWorktree();
-        void this.sendUpdatedFilesUpdated();
-        void this.sendTaskGitStatusUpdated();
       }
     } else if (workingMode === 'local') {
       // Check if worktree exists and set worktreeEnabled accordingly
@@ -667,14 +680,15 @@ export class Task {
       }
     }
 
-    const worktreeBaseBranchResolved = await this.resolveMissingWorktreeBaseBranch();
+    const needsWorktreeCreation = this.task.workingMode === 'worktree' && !this.task.worktree;
+    const worktreeBaseBranchResolved = needsWorktreeCreation ? false : await this.resolveMissingWorktreeBaseBranch();
 
     if (worktreeBaseBranchResolved && this.task.worktree) {
       void this.sendTaskGitStatusUpdated();
     }
 
-    await this.loadContext();
-    if (await this.shouldStartAider()) {
+    await this.loadContext(!needsWorktreeCreation);
+    if (!needsWorktreeCreation && (await this.shouldStartAider())) {
       void this.aiderManager.start();
     }
     await this.updateContextInfo();
@@ -684,6 +698,65 @@ export class Task {
 
     this.initialized = true;
     await this.extensionManager.dispatchEvent('onTaskInitialized', { task: this.task }, this.project, this);
+  }
+
+  private async ensureWorktreeCreated(): Promise<void> {
+    await this.init();
+    if (this.worktreeSetupPromise) {
+      await this.worktreeSetupPromise;
+      return;
+    }
+    if (this.task.workingMode !== 'worktree' || this.task.worktree) {
+      return;
+    }
+
+    await this.runWorkspaceTransition(() => this.setupNewWorktree());
+  }
+
+  private async runWorkspaceTransition<T>(fn: () => Promise<T>): Promise<T> {
+    while (this.worktreeSetupPromise) {
+      await this.worktreeSetupPromise;
+    }
+
+    const promise = fn();
+    const tracked = promise.then(
+      () => undefined,
+      () => undefined,
+    );
+    this.worktreeSetupPromise = tracked;
+    try {
+      return await promise;
+    } finally {
+      if (this.worktreeSetupPromise === tracked) {
+        this.worktreeSetupPromise = null;
+      }
+    }
+  }
+
+  private async setupNewWorktree(): Promise<void> {
+    if (!this.initialized) {
+      return;
+    }
+    if (!this.task.worktree) {
+      await this.initWorktree();
+    }
+    if (!this.initialized) {
+      return;
+    }
+
+    if ((await this.resolveMissingWorktreeBaseBranch()) && this.task.worktree) {
+      void this.sendTaskGitStatusUpdated();
+    }
+
+    await this.contextManager.removeMissingFiles();
+    if (await this.shouldStartAider()) {
+      void this.aiderManager.start();
+    }
+    await this.updateContextInfo();
+    await this.updateAutocompletionData();
+    await this.sendContextFilesUpdated();
+    void this.sendUpdatedFilesUpdated();
+    void this.sendTaskGitStatusUpdated();
   }
 
   public async load(readonly = false): Promise<TaskStateData> {
@@ -697,7 +770,7 @@ export class Task {
     await this.init(readonly);
 
     const mode = this.getCurrentMode();
-    return {
+    const state: TaskStateData = {
       messages: this.contextManager.getContextMessagesData(),
       files: await this.getContextFiles(!AIDER_MODES.includes(mode)),
       todoItems: await this.getTodos(),
@@ -705,15 +778,24 @@ export class Task {
       queuedPrompts: this.queuedPrompts,
       workingMode: this.task.workingMode || 'local',
     };
+
+    if (!readonly && this.task.workingMode === 'worktree' && !this.task.worktree && !this.worktreeSetupPromise) {
+      void this.ensureWorktreeCreated().catch((error) => {
+        logger.error('Failed to set up task worktree:', { baseDir: this.project.baseDir, taskId: this.taskId, error });
+        this.addLogMessage('error', error instanceof Error ? error.message : String(error));
+      });
+    }
+
+    return state;
   }
 
-  private async loadContext() {
+  private async loadContext(removeMissingFiles = true) {
     logger.debug('Loading context for task', {
       baseDir: this.project.baseDir,
       taskId: this.taskId,
     });
 
-    await this.contextManager.load();
+    await this.contextManager.load(removeMissingFiles);
     await this.sendContextFilesUpdated();
   }
 
@@ -750,7 +832,8 @@ export class Task {
       });
     }
     if (connector.listenTo.includes('update-env-vars')) {
-      const environmentVariables = getEnvironmentVariablesForAider(this.store.getSettings(), this.project.baseDir);
+      const settings = resolveAiderSettings(this.store.getSettings(), this.store.getProjectSettings(this.project.baseDir).aider);
+      const environmentVariables = getEnvironmentVariablesForAider(settings, this.project.baseDir);
       this.sendUpdateEnvVars(environmentVariables);
     }
     if (connector.listenTo.includes('request-context-info')) {
@@ -768,6 +851,10 @@ export class Task {
 
   public getTaskDir() {
     return this.task.worktree ? this.task.worktree.path : this.project.baseDir;
+  }
+
+  public getTaskDataDir() {
+    return path.join(this.project.baseDir, AIDER_DESK_TASKS_DIR, this.taskId);
   }
 
   public getContextSnapshotDir() {
@@ -845,6 +932,9 @@ export class Task {
   }
 
   public async close(clearContext = false, cleanupEmptyTask = true) {
+    const track = <T>(stage: string, run: () => T | Promise<T>) => shutdown.track(`task.${stage}`, run, { baseDir: this.project.baseDir, taskId: this.taskId });
+    this.cancelRecoveryWait?.();
+    this.cancelRecoveryWait = undefined;
     this.stopFileWatching();
     if (!this.initialized) {
       return;
@@ -854,18 +944,23 @@ export class Task {
       baseDir: this.project.baseDir,
       taskId: this.taskId,
     });
-    await this.extensionManager.dispatchEvent('onTaskClosed', { task: this.task }, this.project, this);
+    await track('onTaskClosed', () => this.extensionManager.dispatchEvent('onTaskClosed', { task: this.task }, this.project, this));
     if (clearContext) {
       this.eventManager.sendClearTask(this.project.baseDir, this.taskId, true, true);
     }
-    await this.interruptResponse(undefined, true);
+    if (this.isPromptRunning() || this.currentQuestion || this.task.state === DefaultTaskState.InProgress) {
+      await track('interruptResponse', () => this.interruptResponse(undefined, true));
+    }
+    if (this.worktreeSetupPromise) {
+      await track('worktreeSetup', () => this.worktreeSetupPromise?.catch(() => undefined));
+    }
     this.resolveAgentRunPromises();
     this.cleanupChunkBuffers();
 
     this.stopFileWatching();
-    await this.aiderManager.kill();
+    await track('aiderKill', () => this.aiderManager.kill());
     if (cleanupEmptyTask) {
-      await this.cleanUpEmptyTask();
+      await track('emptyTaskCleanup', () => this.cleanUpEmptyTask());
     }
     this.initialized = false;
   }
@@ -975,20 +1070,23 @@ export class Task {
       return [];
     }
 
+    await this.ensureWorktreeCreated();
+
+    let skillsToActivate: string[] | undefined;
+    let inputHistoryOverride: string | undefined;
     const skillCommand = parseSkillCommand(prompt);
     if (skillCommand) {
       try {
-        await this.activateSkill(skillCommand.skillName);
+        await this.validateUserInvocableSkill(skillCommand.skillName);
       } catch (error) {
         logger.error('Failed to activate skill from prompt', { baseDir: this.project.baseDir, taskId: this.taskId, error });
         this.addLogMessage('error', error instanceof Error ? error.message : String(error));
         return [];
       }
 
-      prompt = skillCommand.prompt;
-      if (!prompt) {
-        return [];
-      }
+      skillsToActivate = [skillCommand.skillName];
+      inputHistoryOverride = prompt;
+      prompt = skillCommand.prompt || `Execute ${skillCommand.skillName} skill`;
     }
 
     let promptContext: PromptContext = {
@@ -1013,7 +1111,7 @@ export class Task {
     });
 
     if (addToInputHistory) {
-      await this.project.addToInputHistory(prompt);
+      await this.project.addToInputHistory(inputHistoryOverride ?? prompt);
     }
 
     this.addUserMessage(userMessageId, prompt, promptContext, images);
@@ -1034,9 +1132,21 @@ export class Task {
         await this.saveTask({ agentProfileId: profile.id });
       }
 
-      responses = await this.runPromptInAgent(profile, mode, prompt, promptContext, undefined, undefined, undefined, true, sendNotification, images);
+      responses = await this.runPromptInAgent(
+        profile,
+        mode,
+        prompt,
+        promptContext,
+        undefined,
+        undefined,
+        undefined,
+        true,
+        sendNotification,
+        images,
+        skillsToActivate,
+      );
     } else {
-      responses = await this.runPromptInAider(mode, prompt, promptContext, sendNotification);
+      responses = await this.runPromptInAider(mode, prompt, promptContext, sendNotification, skillsToActivate);
     }
 
     const promptFinishedExtensionResult = await this.extensionManager.dispatchEvent('onPromptFinished', { responses }, this.project, this);
@@ -1108,8 +1218,15 @@ export class Task {
     return [];
   }
 
-  public async runPromptInAider(mode: Mode, prompt: string, promptContext: PromptContext, sendNotification = true): Promise<ResponseCompletedData[]> {
+  public async runPromptInAider(
+    mode: Mode,
+    prompt: string,
+    promptContext: PromptContext,
+    sendNotification = true,
+    skillsToActivate?: string[],
+  ): Promise<ResponseCompletedData[]> {
     await this.waitForCurrentPromptToFinish();
+    await this.ensureWorktreeCreated();
 
     await this.saveTask({
       name: this.task.name || this.getTaskNameFromPrompt(prompt),
@@ -1130,6 +1247,20 @@ export class Task {
       promptContext,
       timestamp: Date.now(),
     });
+
+    // Activate skills after the user message is persisted so the order is: user message -> skill activation.
+    if (skillsToActivate && skillsToActivate.length > 0) {
+      try {
+        const skillMessages = await this.createSkillMessages(...skillsToActivate);
+        if (skillMessages) {
+          for (const message of skillMessages) {
+            this.contextManager.addContextMessage(message);
+          }
+        }
+      } catch (error) {
+        logger.warn(`Failed to activate skills: ${error instanceof Error ? error.message : String(error)}`);
+      }
+    }
 
     let messages = this.contextManager.toConnectorMessages();
     let files = this.contextManager.getContextFiles();
@@ -1225,6 +1356,8 @@ export class Task {
     if (waitForCurrentAgentToFinish && prompt !== null) {
       await this.durabilityManager.discardPendingRoots(this.persistDurableMessages.bind(this), promptContext.id);
     }
+
+    await this.ensureWorktreeCreated();
 
     await this.saveTask({
       name: this.task.name || this.getTaskNameFromPrompt(prompt || ''),
@@ -1427,9 +1560,9 @@ export class Task {
       });
 
       const trimmedAnswer = answer.trim();
-      const validStates = [DefaultTaskState.MoreInfoNeeded, DefaultTaskState.ReadyForImplementation, DefaultTaskState.ReadyForReview];
+      const validStates = mergeTaskStateDefinitions(this.extensionManager.getTaskStateDefinitions(this.project)).map((state) => state.id);
 
-      if (validStates.includes(trimmedAnswer as DefaultTaskState)) {
+      if (validStates.includes(trimmedAnswer)) {
         logger.debug(`Determined task state: ${trimmedAnswer}`);
 
         return trimmedAnswer;
@@ -2718,18 +2851,30 @@ export class Task {
     this.aiderManager.closeCommandOutput(addToContext);
   }
 
-  public addLogMessage(level: LogLevel, message?: string, finished = false, promptContext?: PromptContext, actionIds?: string[]) {
+  public addLogMessage(level: LogLevel, message?: string, finished = false, promptContext?: PromptContext, actions?: LogAction[], persistent = false) {
+    const timestamp = Date.now();
+    const id = uuidv4();
     const data: LogData = {
+      id,
       baseDir: this.project.baseDir,
       taskId: this.taskId,
       level,
       message,
       finished,
       promptContext,
-      actionIds,
-      timestamp: Date.now(),
+      actions,
+      timestamp,
+      persistent: persistent && level !== 'loading' && !!message,
     };
 
+    if (persistent && level !== 'loading' && message) {
+      this.contextManager.addPersistentLogMessage(level, message, promptContext, actions, timestamp, id);
+    }
+
+    this.eventManager.sendLog(data);
+  }
+
+  public sendLog(data: LogData) {
     this.eventManager.sendLog(data);
   }
 
@@ -2800,12 +2945,16 @@ export class Task {
     return allMessages.length > 0 ? allMessages : null;
   }
 
-  public async activateSkill(skillName: string): Promise<[ContextAssistantMessage, ContextToolMessage] | null> {
+  public async validateUserInvocableSkill(skillName: string): Promise<void> {
     const skills = await this.getSkills();
     const skill = skills.find((s) => s.name === skillName);
     if (!skill || skill.userInvocable === false) {
       throw new Error(`Skill '${skillName}' cannot be invoked manually (user-invocable: false)`);
     }
+  }
+
+  public async activateSkill(skillName: string): Promise<[ContextAssistantMessage, ContextToolMessage] | null> {
+    await this.validateUserInvocableSkill(skillName);
 
     const messages = await this.createSkillMessages(skillName);
     if (!messages) {
@@ -2909,12 +3058,51 @@ export class Task {
   }
 
   public async recoverDurableExecutions(): Promise<void> {
+    if (DISABLE_RECOVERY) {
+      return;
+    }
+    // Only touch heartbeat data before recovery: the heartbeat column is advanced exclusively
+    // by the liveness ticker, unlike updated_at which checkpoint repair writes also bump.
+    const isLive = (heartbeatAt: number | undefined) => heartbeatAt !== undefined && Date.now() - heartbeatAt < LIVENESS_STALE_MS;
+    let freshness = this.durabilityManager.getJournalFreshness();
+    if ([...freshness.values()].some(isLive)) {
+      // The journal heartbeat looks fresh, but the owner may have just crashed. Wait out the
+      // staleness window and re-check: a live owner keeps advancing heartbeat_at, a dead one
+      // does not. The wait is unref'd and cancelled by close().
+      await new Promise<void>((resolve) => {
+        const timer = setTimeout(resolve, LIVENESS_STALE_MS);
+        timer.unref?.();
+        this.recoveryWaitTimer = timer;
+        this.cancelRecoveryWait = () => {
+          clearTimeout(timer);
+          this.recoveryWaitTimer = undefined;
+          resolve();
+        };
+      });
+      if (!this.recoveryWaitTimer) {
+        return;
+      }
+      this.recoveryWaitTimer = undefined;
+      this.cancelRecoveryWait = undefined;
+      freshness = this.durabilityManager.getJournalFreshness();
+    }
+    const recoverableRoots = this.durabilityManager.getRecoverableRoots();
+    const liveRoots = recoverableRoots.filter((execution) => isLive(freshness.get(execution.promptContext.id)));
+    if (liveRoots.length > 0) {
+      logger.info('Skipping recovery of task executions that appear to be running in another app instance', {
+        baseDir: this.project.baseDir,
+        taskId: this.taskId,
+        executions: liveRoots.map((execution) => execution.promptContext.id),
+      });
+      return;
+    }
     await this.durabilityManager.flushCancelled(this.persistDurableMessages.bind(this));
     if (this.store.getSettings().resumeAgentAfterRestart === false) {
       return;
     }
     for (const execution of this.durabilityManager.getRecoverableRoots()) {
       await this.init();
+      await this.ensureWorktreeCreated();
       if (execution.profile.isSubagent) {
         await this.runSubagent(
           execution.profile,
@@ -2938,7 +3126,9 @@ export class Task {
   }
 
   public async restoreDurableConversation(messages: ContextMessage[]): Promise<void> {
-    await this.contextManager.loadMessages(messages, false);
+    const restoredIds = new Set(messages.map((message) => message.id));
+    const logs = (await this.contextManager.getContextMessages()).filter((message) => message.role === 'log' && !restoredIds.has(message.id));
+    await this.contextManager.loadMessages([...messages, ...logs], false);
   }
 
   public async addContextMessage(message: ContextMessage, updateContextInfo = false) {
@@ -3027,8 +3217,15 @@ export class Task {
     });
   }
 
-  async undoContextChange(): Promise<boolean> {
-    const snapshot = this.contextManager.undoContextChange();
+  public async readCompactionCheckpoint(checkpointId: string): Promise<ContextMessage[] | null> {
+    return this.contextManager.readCompactionCheckpoint(checkpointId);
+  }
+
+  async undoContextChange(checkpointId?: string): Promise<boolean> {
+    if (checkpointId !== undefined && this.isPromptRunning()) {
+      return false;
+    }
+    const snapshot = checkpointId !== undefined ? await this.contextManager.readCompactionCheckpoint(checkpointId) : this.contextManager.undoContextChange();
     if (!snapshot) {
       logger.debug('No undo snapshot available', { taskId: this.taskId });
       return false;
@@ -3040,6 +3237,9 @@ export class Task {
       messagesCount: snapshot.length,
     });
 
+    if (checkpointId !== undefined) {
+      this.contextManager.undoContextChange();
+    }
     await this.contextManager.loadMessages(snapshot);
     await this.updateContextInfo();
     this.sendContextInfoUpdated();
@@ -3348,7 +3548,9 @@ export class Task {
   public reloadGroupMessages(messages: ContextMessage[]) {
     const messagesData = this.contextManager.getContextMessagesData(messages);
     for (const messageData of messagesData) {
-      if (messageData.type === 'user') {
+      if ('level' in messageData) {
+        this.sendLog(messageData);
+      } else if (messageData.type === 'user') {
         this.sendUserMessage(messageData);
       } else if (messageData.type === 'response-completed') {
         this.sendResponseCompleted(messageData);
@@ -3366,6 +3568,11 @@ export class Task {
       hasUpdatedPrompt: !!updatedPrompt,
       hasUpdatedImages: !!updatedImages,
     });
+
+    if (this.isPromptRunning()) {
+      await this.interruptResponse();
+      await this.waitForCurrentAgentToFinish();
+    }
 
     this.durabilityManager.clear();
     const removedMessages = this.contextManager.removeMessagesUpToUserMessage(messageId);
@@ -3563,9 +3770,10 @@ export class Task {
   public async smartCompactConversation(
     contextMessages?: ContextMessage[],
     infoMessage = 'Conversation smart-compacted.',
-    options?: SmartCompactionOptions,
+    options?: TaskSmartCompactionOptions,
     executionId?: string,
   ): Promise<ContextMessage[]> {
+    const tokenTarget = options?.tokenTarget;
     if (!contextMessages) {
       contextMessages = await this.contextManager.getContextMessages();
     }
@@ -3575,12 +3783,18 @@ export class Task {
       return [];
     }
 
+    if (!tokenTarget) {
+      const contextIds = new Set(contextMessages.map((message) => message.id));
+      const retainedLogs = (await this.contextManager.getContextMessages()).filter((message) => message.role === 'log' && !contextIds.has(message.id));
+      contextMessages = [...contextMessages, ...retainedLogs];
+    }
+
     // backing up the current context before compacting so the pre-compaction history stays available
-    await this.contextManager.backupContext();
+    const checkpointId = await this.contextManager.backupContext();
 
     if (options?.compactionLevel !== undefined) {
       this.smartCompactionLevel = Math.min(Math.max(Math.round(options.compactionLevel), 1), CompactionLevel.Max) as CompactionLevel;
-    } else if (!options) {
+    } else if (!options || tokenTarget) {
       // Determine compaction level based on messages since last compaction
       const messagesSinceLastCompaction = contextMessages.length - this.lastSmartCompactionMessageCount;
       if (messagesSinceLastCompaction <= 3) {
@@ -3603,13 +3817,30 @@ export class Task {
     });
     const protectedMessageCount = options?.protectedMessageCount ?? 10;
     const passes: SmartCompactionPassSelection | undefined = options?.passes;
-    const compactedMessages = await smartCompactMessages(contextMessages, protectedMessageCount, this.smartCompactionLevel, passes);
+    const adaptiveResult = tokenTarget ? await smartCompactToTokenTarget(contextMessages, this.smartCompactionLevel, tokenTarget, options) : undefined;
+    const compactedMessages =
+      adaptiveResult?.messages ?? (await smartCompactMessages(contextMessages, protectedMessageCount, this.smartCompactionLevel, passes));
+    const compactedIds = new Set(compactedMessages.map((message) => message.id));
+    const currentLogs = (await this.contextManager.getContextMessages()).filter((message) => message.role === 'log' && !compactedIds.has(message.id));
+    compactedMessages.push(...currentLogs);
 
     this.lastSmartCompactionMessageCount = compactedMessages.length;
+    if (adaptiveResult && tokenTarget) {
+      this.smartCompactionLevel = adaptiveResult.level;
+      infoMessage = formatSmartCompactionResult(this.store.getSettings().language, tokenTarget, adaptiveResult);
+    }
 
     await this.contextManager.loadMessages(compactedMessages, false, executionId, true);
     await this.updateContextInfo();
-    this.addLogMessage('info', infoMessage, false, undefined, ['undoContextChange']);
+    this.addLogMessage(
+      'info',
+      infoMessage,
+      false,
+      undefined,
+      [{ id: 'undoContextChange', data: { checkpointId }, alternativeActions: [{ id: 'forkTaskFromCheckpoint', data: { checkpointId } }] }],
+      true,
+    );
+    await this.contextManager.save();
 
     return compactedMessages;
   }
@@ -3640,7 +3871,7 @@ export class Task {
     }
 
     // backing up the full context before compacting so the pre-compaction history stays available
-    await this.contextManager.backupContext();
+    const checkpointId = await this.contextManager.backupContext();
 
     const currentTaskState = this.task.state;
     await this.saveTask({
@@ -3692,7 +3923,8 @@ export class Task {
           const summaryMessage = agentMessages[agentMessages.length - 1];
           summaryMessage.content = extractSummary(extractTextContent(summaryMessage.content));
 
-          const finalMessages: ContextMessage[] = [userMessage, ...skillMessages, summaryMessage];
+          const logMessages = (await this.contextManager.getContextMessages()).filter((message) => message.role === 'log');
+          const finalMessages: ContextMessage[] = [userMessage, ...skillMessages, ...logMessages, summaryMessage];
 
           await this.contextManager.loadMessages(finalMessages, true, promptContext?.id, true);
         }
@@ -3720,7 +3952,8 @@ export class Task {
         }
 
         // Create final messages array with skill activations inserted between user message and rest
-        const finalMessages: ContextMessage[] = [userMessage, ...skillMessages, ...newMessages.slice(1)];
+        const logMessages = (await this.contextManager.getContextMessages()).filter((message) => message.role === 'log');
+        const finalMessages: ContextMessage[] = [userMessage, ...skillMessages, ...logMessages, ...newMessages.slice(1)];
 
         // Set all messages at once
         this.contextManager.setContextMessages(finalMessages);
@@ -3729,7 +3962,15 @@ export class Task {
       }
 
       await this.updateContextInfo();
-      this.addLogMessage('info', 'Conversation compacted.', false, undefined, ['undoContextChange']);
+      this.addLogMessage(
+        'info',
+        'Conversation compacted.',
+        false,
+        undefined,
+        [{ id: 'undoContextChange', data: { checkpointId }, alternativeActions: [{ id: 'forkTaskFromCheckpoint', data: { checkpointId } }] }],
+        true,
+      );
+      await this.contextManager.save();
     } catch (error) {
       logger.error('Failed to compact conversation', {
         baseDir: this.project.baseDir,
@@ -3772,7 +4013,7 @@ export class Task {
       }
     }
 
-    this.addLogMessage('loading', loadingMessage, false, undefined, ['interrupt']);
+    this.addLogMessage('loading', loadingMessage, false, undefined, [{ id: 'interrupt' }]);
 
     // Get context files to transfer
     const contextFiles = await this.getContextFiles();
@@ -3974,17 +4215,31 @@ export class Task {
       return;
     }
 
-    // Check for changes in Aider
+    const projectSettings = this.store.getProjectSettings(this.project.baseDir);
+    await this.aiderSettingsChanged(resolveAiderSettings(oldSettings, projectSettings.aider), resolveAiderSettings(newSettings, projectSettings.aider));
+  }
+
+  private async aiderSettingsChanged(oldSettings: SettingsData, newSettings: SettingsData) {
+    if (!this.initialized) {
+      return;
+    }
     const aiderEnvVarsChanged = oldSettings.aider.environmentVariables !== newSettings.aider.environmentVariables;
     const aiderOptionsChanged = oldSettings.aider.options !== newSettings?.aider.options;
     const aiderAutoCommitsChanged = oldSettings.aider.autoCommits !== newSettings?.aider.autoCommits;
     const aiderWatchFilesChanged = oldSettings.aider.watchFiles !== newSettings?.aider.watchFiles;
     const aiderCachingEnabledChanged = oldSettings.aider.cachingEnabled !== newSettings?.aider.cachingEnabled;
     const aiderConfirmBeforeEditChanged = oldSettings.aider.confirmBeforeEdit !== newSettings?.aider.confirmBeforeEdit;
+    const aiderRulesChanged = oldSettings.aider.addRuleFiles !== newSettings.aider.addRuleFiles;
     const proxyChanged = oldSettings.proxy?.enabled !== newSettings.proxy?.enabled || oldSettings.proxy?.url !== newSettings.proxy?.url;
 
     if (
-      (aiderOptionsChanged || aiderAutoCommitsChanged || aiderWatchFilesChanged || aiderCachingEnabledChanged || aiderConfirmBeforeEditChanged) &&
+      (aiderOptionsChanged ||
+        aiderEnvVarsChanged ||
+        aiderAutoCommitsChanged ||
+        aiderWatchFilesChanged ||
+        aiderCachingEnabledChanged ||
+        aiderConfirmBeforeEditChanged ||
+        aiderRulesChanged) &&
       (await this.shouldStartAider())
     ) {
       logger.debug('Aider options changed, restarting Aider.');
@@ -4004,6 +4259,8 @@ export class Task {
   }
 
   async projectSettingsChanged(oldSettings: ProjectSettings, newSettings: ProjectSettings) {
+    const globalSettings = this.store.getSettings();
+    await this.aiderSettingsChanged(resolveAiderSettings(globalSettings, oldSettings.aider), resolveAiderSettings(globalSettings, newSettings.aider));
     const modeChanged = oldSettings.currentMode !== newSettings.currentMode;
     const agentProfileIdChanged = oldSettings.agentProfileId !== newSettings.agentProfileId;
     const disabledRulesChanged = JSON.stringify(oldSettings.disabledRuleFiles) !== JSON.stringify(newSettings.disabledRuleFiles);
@@ -4323,7 +4580,7 @@ ${error.stderr}`,
 
     await this.interruptResponse();
     await this.close(false, false);
-    await this.init();
+    await this.ensureWorktreeCreated();
     if (this.task.createdAt) {
       await this.saveTask({
         aiderTotalCost: 0,
@@ -4629,7 +4886,7 @@ ${error.stderr}`,
             : `Failed to merge worktree: ${error instanceof Error ? error.message : String(error)}`,
         true,
         undefined,
-        isConflict ? ['rebase-worktree'] : undefined,
+        isConflict ? [{ id: 'rebase-worktree' }] : undefined,
       );
     }
 
@@ -4638,248 +4895,252 @@ ${error.stderr}`,
   }
 
   public async switchToLocalWorkingMode(options?: SwitchToLocalOptions): Promise<void> {
-    if (options?.mergeBeforeSwitch && !this.task.worktree) {
-      throw new Error('No worktree exists for this task');
-    }
-
-    logger.info('Switching to local working mode', {
-      baseDir: this.project.baseDir,
-      taskId: this.taskId,
-      mergeBeforeSwitch: options?.mergeBeforeSwitch ?? false,
-    });
-
-    await this.waitForCurrentPromptToFinish();
-
-    if (this.task.worktree) {
-      const rebaseState = await this.gitManager.getRebaseState(this.task.worktree.path);
-      if (rebaseState.inProgress) {
-        this.addLogMessage('error', 'worktree.switchToLocalRebaseInProgress', true);
-        throw new Error('Cannot switch to local mode while a rebase is in progress. Continue or abort the rebase first.');
+    return this.runWorkspaceTransition(async () => {
+      if (options?.mergeBeforeSwitch && !this.task.worktree) {
+        throw new Error('No worktree exists for this task');
       }
 
-      if (!options?.mergeBeforeSwitch && !options?.discardWorktreeChanges) {
-        const uncommittedFiles = await this.gitManager.getUncommittedFiles(this.task.worktree.path);
-        if (uncommittedFiles.count > 0) {
-          logger.warn('Refusing to switch to local mode because the worktree has uncommitted changes', {
-            baseDir: this.project.baseDir,
-            taskId: this.taskId,
-            uncommittedFiles: uncommittedFiles.files,
-          });
+      logger.info('Switching to local working mode', {
+        baseDir: this.project.baseDir,
+        taskId: this.taskId,
+        mergeBeforeSwitch: options?.mergeBeforeSwitch ?? false,
+      });
 
-          this.addLogMessage('error', 'worktree.switchToLocalUncommittedChanges', true);
-          throw new Error(
-            `Cannot switch to local mode: worktree has ${uncommittedFiles.count} uncommitted file(s). Merge first or explicitly discard the changes.`,
-          );
+      await this.waitForCurrentPromptToFinish();
+
+      if (this.task.worktree) {
+        const rebaseState = await this.gitManager.getRebaseState(this.task.worktree.path);
+        if (rebaseState.inProgress) {
+          this.addLogMessage('error', 'worktree.switchToLocalRebaseInProgress', true);
+          throw new Error('Cannot switch to local mode while a rebase is in progress. Continue or abort the rebase first.');
+        }
+
+        if (!options?.mergeBeforeSwitch && !options?.discardWorktreeChanges) {
+          const uncommittedFiles = await this.gitManager.getUncommittedFiles(this.task.worktree.path);
+          if (uncommittedFiles.count > 0) {
+            logger.warn('Refusing to switch to local mode because the worktree has uncommitted changes', {
+              baseDir: this.project.baseDir,
+              taskId: this.taskId,
+              uncommittedFiles: uncommittedFiles.files,
+            });
+
+            this.addLogMessage('error', 'worktree.switchToLocalUncommittedChanges', true);
+            throw new Error(
+              `Cannot switch to local mode: worktree has ${uncommittedFiles.count} uncommitted file(s). Merge first or explicitly discard the changes.`,
+            );
+          }
         }
       }
-    }
 
-    if (options?.mergeBeforeSwitch && this.task.worktree) {
-      let mergeState: MergeState | undefined;
+      if (options?.mergeBeforeSwitch && this.task.worktree) {
+        let mergeState: MergeState | undefined;
 
-      try {
-        const effectiveTargetBranch =
-          options.targetBranch || this.task.worktree.baseBranch || (await this.gitManager.getProjectMainBranch(this.project.baseDir));
-
-        this.addLogMessage('loading', `Merging worktree to ${effectiveTargetBranch} branch and switching to local mode...`);
-
-        const settings = this.store.getSettings();
-        const symlinkFolders = settings.taskSettings.worktreeSymlinkFolders || [];
-
-        mergeState = await this.gitManager.mergeWorktreeToMainWithUncommitted(
-          this.project.baseDir,
-          this.task.id,
-          this.task.worktree.path,
-          false,
-          this.task.name || `Task ${this.taskId} changes`,
-          effectiveTargetBranch,
-          symlinkFolders,
-        );
-
-        await this.saveTask({ lastMergeState: mergeState });
-
-        await this.extensionManager.dispatchEvent(
-          'onWorktreeMerged',
-          {
-            task: this.task,
-            worktree: { ...this.task.worktree },
-            targetPath: this.project.baseDir,
-            targetBranch: effectiveTargetBranch,
-            squash: false,
-            includeUncommitted: true,
-          },
-          this.project,
-          this,
-        );
-
-        this.addLogMessage('info', `Successfully merged worktree to ${effectiveTargetBranch} branch`, true);
-      } catch (error) {
-        logger.error('Failed to merge worktree and switch to local:', { error });
-
-        const isConflict = this.isConflictError(error);
-
-        this.addLogMessage(
-          'error',
-          isConflict
-            ? 'worktree.mergeConflicts'
-            : error instanceof GitError
-              ? error.getErrorDetails()
-              : `Failed to merge worktree: ${error instanceof Error ? error.message : String(error)}`,
-          true,
-          undefined,
-          isConflict ? ['rebase-worktree'] : undefined,
-        );
-
-        await this.sendUpdatedFilesUpdated();
-        await this.sendTaskGitStatusUpdated();
-
-        throw error;
-      }
-
-      // When the merge was checkoutless (project directory is on a different branch than the merge
-      // target), the uncommitted changes were left in the worktree. Carry them over to the project
-      // directory before the worktree is removed below, otherwise they would be destroyed with it.
-      if (mergeState?.checkoutless) {
         try {
-          this.addLogMessage('loading', 'Applying worktree uncommitted changes to the project directory...');
+          const effectiveTargetBranch =
+            options.targetBranch || this.task.worktree.baseBranch || (await this.gitManager.getProjectMainBranch(this.project.baseDir));
+
+          this.addLogMessage('loading', `Merging worktree to ${effectiveTargetBranch} branch and switching to local mode...`);
 
           const settings = this.store.getSettings();
           const symlinkFolders = settings.taskSettings.worktreeSymlinkFolders || [];
 
-          await this.gitManager.applyUncommittedChangesToMain(this.project.baseDir, this.task.id, this.task.worktree.path, symlinkFolders);
+          mergeState = await this.gitManager.mergeWorktreeToMainWithUncommitted(
+            this.project.baseDir,
+            this.task.id,
+            this.task.worktree.path,
+            false,
+            this.task.name || `Task ${this.taskId} changes`,
+            effectiveTargetBranch,
+            symlinkFolders,
+          );
 
-          this.addLogMessage('info', 'Successfully applied worktree uncommitted changes to the project directory', true);
+          await this.saveTask({ lastMergeState: mergeState });
+
+          await this.extensionManager.dispatchEvent(
+            'onWorktreeMerged',
+            {
+              task: this.task,
+              worktree: { ...this.task.worktree },
+              targetPath: this.project.baseDir,
+              targetBranch: effectiveTargetBranch,
+              squash: false,
+              includeUncommitted: true,
+            },
+            this.project,
+            this,
+          );
+
+          this.addLogMessage('info', `Successfully merged worktree to ${effectiveTargetBranch} branch`, true);
         } catch (error) {
-          logger.error('Failed to carry worktree uncommitted changes to project directory, aborting switch to local:', { error });
+          logger.error('Failed to merge worktree and switch to local:', { error });
 
           const isConflict = this.isConflictError(error);
 
           this.addLogMessage(
             'error',
             isConflict
-              ? 'worktree.switchToLocalApplyUncommittedConflicts'
+              ? 'worktree.mergeConflicts'
               : error instanceof GitError
                 ? error.getErrorDetails()
-                : `Failed to apply worktree uncommitted changes: ${error instanceof Error ? error.message : String(error)}`,
+                : `Failed to merge worktree: ${error instanceof Error ? error.message : String(error)}`,
             true,
             undefined,
-            isConflict ? ['rebase-worktree'] : undefined,
+            isConflict ? [{ id: 'rebase-worktree' }] : undefined,
           );
 
-          // Abort the switch so the worktree is preserved together with its uncommitted changes
+          await this.sendUpdatedFilesUpdated();
+          await this.sendTaskGitStatusUpdated();
+
           throw error;
         }
-      }
-    }
 
-    if (options?.switchAllInWorktree && this.task.worktree) {
-      const allTasks = await this.project.getTasks();
-      const sharedTasks = allTasks.filter((t) => t.workingMode === 'worktree' && t.worktree?.path === this.task.worktree!.path && t.id !== this.taskId);
-      for (const sharedTaskData of sharedTasks) {
-        const sharedTask = this.project.getTask(sharedTaskData.id);
-        if (sharedTask) {
-          await sharedTask.updateTask({ workingMode: 'local' });
+        // When the merge was checkoutless (project directory is on a different branch than the merge
+        // target), the uncommitted changes were left in the worktree. Carry them over to the project
+        // directory before the worktree is removed below, otherwise they would be destroyed with it.
+        if (mergeState?.checkoutless) {
+          try {
+            this.addLogMessage('loading', 'Applying worktree uncommitted changes to the project directory...');
+
+            const settings = this.store.getSettings();
+            const symlinkFolders = settings.taskSettings.worktreeSymlinkFolders || [];
+
+            await this.gitManager.applyUncommittedChangesToMain(this.project.baseDir, this.task.id, this.task.worktree.path, symlinkFolders);
+
+            this.addLogMessage('info', 'Successfully applied worktree uncommitted changes to the project directory', true);
+          } catch (error) {
+            logger.error('Failed to carry worktree uncommitted changes to project directory, aborting switch to local:', { error });
+
+            const isConflict = this.isConflictError(error);
+
+            this.addLogMessage(
+              'error',
+              isConflict
+                ? 'worktree.switchToLocalApplyUncommittedConflicts'
+                : error instanceof GitError
+                  ? error.getErrorDetails()
+                  : `Failed to apply worktree uncommitted changes: ${error instanceof Error ? error.message : String(error)}`,
+              true,
+              undefined,
+              isConflict ? [{ id: 'rebase-worktree' }] : undefined,
+            );
+
+            // Abort the switch so the worktree is preserved together with its uncommitted changes
+            throw error;
+          }
         }
       }
-    }
 
-    await this.updateTask({ workingMode: 'local' });
+      if (options?.switchAllInWorktree && this.task.worktree) {
+        const allTasks = await this.project.getTasks();
+        const sharedTasks = allTasks.filter((t) => t.workingMode === 'worktree' && t.worktree?.path === this.task.worktree!.path && t.id !== this.taskId);
+        for (const sharedTaskData of sharedTasks) {
+          const sharedTask = this.project.getTask(sharedTaskData.id);
+          if (sharedTask) {
+            await sharedTask.updateTask({ workingMode: 'local' });
+          }
+        }
+      }
 
-    await this.updateAutocompletionData(undefined, true);
+      await this.updateTask({ workingMode: 'local' });
+
+      await this.updateAutocompletionData(undefined, true);
+    });
   }
 
   public async switchToWorktreeWorkingMode(options?: SwitchToWorktreeOptions): Promise<void> {
-    logger.info('Switching to worktree working mode', {
-      baseDir: this.project.baseDir,
-      taskId: this.taskId,
-      carryOverUncommittedChanges: options?.carryOverUncommittedChanges ?? false,
-      dropSourceChanges: options?.dropSourceChanges ?? true,
-    });
+    return this.runWorkspaceTransition(async () => {
+      logger.info('Switching to worktree working mode', {
+        baseDir: this.project.baseDir,
+        taskId: this.taskId,
+        carryOverUncommittedChanges: options?.carryOverUncommittedChanges ?? false,
+        dropSourceChanges: options?.dropSourceChanges ?? true,
+      });
 
-    await this.waitForCurrentPromptToFinish();
+      await this.waitForCurrentPromptToFinish();
 
-    let stashId: string | null = null;
-    const settings = this.store.getSettings();
-    const symlinkFolders = settings.taskSettings.worktreeSymlinkFolders || [];
+      let stashId: string | null = null;
+      const settings = this.store.getSettings();
+      const symlinkFolders = settings.taskSettings.worktreeSymlinkFolders || [];
 
-    if (options?.carryOverUncommittedChanges) {
-      const timestamp = Date.now();
-      const shortId = this.taskId.length > 24 ? this.taskId.substring(24) : this.taskId;
-      stashId = `local-${shortId}-to-worktree-${timestamp}`;
+      if (options?.carryOverUncommittedChanges) {
+        const timestamp = Date.now();
+        const shortId = this.taskId.length > 24 ? this.taskId.substring(24) : this.taskId;
+        stashId = `local-${shortId}-to-worktree-${timestamp}`;
 
-      try {
-        const stashResult = await this.gitManager.stashUncommittedChanges(
-          stashId,
-          this.project.baseDir,
-          'Uncommitted changes to carry over to worktree',
-          symlinkFolders,
-        );
-        if (!stashResult) {
-          stashId = null;
+        try {
+          const stashResult = await this.gitManager.stashUncommittedChanges(
+            stashId,
+            this.project.baseDir,
+            'Uncommitted changes to carry over to worktree',
+            symlinkFolders,
+          );
+          if (!stashResult) {
+            stashId = null;
+          }
+        } catch (error) {
+          logger.error('Failed to stash uncommitted changes before worktree switch:', { error });
+          throw new Error(`Failed to stash uncommitted changes: ${error instanceof Error ? error.message : String(error)}`);
         }
-      } catch (error) {
-        logger.error('Failed to stash uncommitted changes before worktree switch:', { error });
-        throw new Error(`Failed to stash uncommitted changes: ${error instanceof Error ? error.message : String(error)}`);
       }
-    }
 
-    const existingWorktree = await this.gitManager.getTaskWorktree(this.project.baseDir, this.taskId);
-    if (!existingWorktree && !this.task.worktree) {
-      try {
-        await this.initWorktree(options?.baseBranch);
-      } catch (error) {
-        if (stashId) {
+      const existingWorktree = await this.gitManager.getTaskWorktree(this.project.baseDir, this.taskId);
+      if (!existingWorktree && !this.task.worktree) {
+        try {
+          await this.initWorktree(options?.baseBranch);
+        } catch (error) {
+          if (stashId) {
+            try {
+              await this.gitManager.applyStash(this.project.baseDir, stashId);
+              await this.gitManager.dropStash(this.project.baseDir, stashId);
+            } catch (restoreError) {
+              logger.error('Failed to restore stash after worktree creation failure:', { error: restoreError, stashId });
+              throw new Error(
+                `Failed to create worktree and could not restore stashed changes. Stash ID "${stashId}" still exists. Manual recovery required. Error: ${error instanceof Error ? error.message : String(error)}`,
+              );
+            }
+          }
+          throw error;
+        }
+      } else if (existingWorktree && !this.task.worktree) {
+        this.task.worktree = existingWorktree;
+      }
+
+      if (stashId && this.task.worktree) {
+        try {
+          await this.gitManager.applyStash(this.task.worktree.path, stashId);
+
+          if (!options?.dropSourceChanges) {
+            await this.gitManager.applyStash(this.project.baseDir, stashId);
+          }
+
+          await this.gitManager.dropStash(this.project.baseDir, stashId);
+        } catch (error) {
+          logger.error('Failed to apply stashed changes to worktree:', { error });
+
+          const originalMessage = error instanceof Error ? error.message : String(error);
+
           try {
             await this.gitManager.applyStash(this.project.baseDir, stashId);
             await this.gitManager.dropStash(this.project.baseDir, stashId);
+            logger.info('Stashed changes restored to project root after failed apply to worktree');
+            throw new Error(`Failed to apply stashed changes to worktree. Changes have been restored to project root. Error: ${originalMessage}`);
           } catch (restoreError) {
-            logger.error('Failed to restore stash after worktree creation failure:', { error: restoreError, stashId });
+            if (restoreError instanceof Error && restoreError.message.includes('restored to project root')) {
+              throw restoreError;
+            }
+            logger.error('Failed to restore stash to project root:', { error: restoreError, stashId });
             throw new Error(
-              `Failed to create worktree and could not restore stashed changes. Stash ID "${stashId}" still exists. Manual recovery required. Error: ${error instanceof Error ? error.message : String(error)}`,
+              `Failed to apply stashed changes to worktree and could not restore them. Stash ID "${stashId}" still exists. Manual recovery required. Original error: ${originalMessage}`,
             );
           }
         }
-        throw error;
       }
-    } else if (existingWorktree && !this.task.worktree) {
-      this.task.worktree = existingWorktree;
-    }
 
-    if (stashId && this.task.worktree) {
-      try {
-        await this.gitManager.applyStash(this.task.worktree.path, stashId);
+      await this.updateTask({ workingMode: 'worktree' });
 
-        if (!options?.dropSourceChanges) {
-          await this.gitManager.applyStash(this.project.baseDir, stashId);
-        }
-
-        await this.gitManager.dropStash(this.project.baseDir, stashId);
-      } catch (error) {
-        logger.error('Failed to apply stashed changes to worktree:', { error });
-
-        const originalMessage = error instanceof Error ? error.message : String(error);
-
-        try {
-          await this.gitManager.applyStash(this.project.baseDir, stashId);
-          await this.gitManager.dropStash(this.project.baseDir, stashId);
-          logger.info('Stashed changes restored to project root after failed apply to worktree');
-          throw new Error(`Failed to apply stashed changes to worktree. Changes have been restored to project root. Error: ${originalMessage}`);
-        } catch (restoreError) {
-          if (restoreError instanceof Error && restoreError.message.includes('restored to project root')) {
-            throw restoreError;
-          }
-          logger.error('Failed to restore stash to project root:', { error: restoreError, stashId });
-          throw new Error(
-            `Failed to apply stashed changes to worktree and could not restore them. Stash ID "${stashId}" still exists. Manual recovery required. Original error: ${originalMessage}`,
-          );
-        }
-      }
-    }
-
-    await this.updateTask({ workingMode: 'worktree' });
-
-    void this.sendUpdatedFilesUpdated();
-    await this.updateAutocompletionData(undefined, true);
+      void this.sendUpdatedFilesUpdated();
+      await this.updateAutocompletionData(undefined, true);
+    });
   }
 
   public async getLocalUncommittedFiles(): Promise<UncommittedFiles> {
@@ -4923,7 +5184,7 @@ ${error.stderr}`,
             : `Failed to apply uncommitted changes: ${error instanceof Error ? error.message : String(error)}`,
         true,
         undefined,
-        isConflict ? ['rebase-worktree'] : undefined,
+        isConflict ? [{ id: 'rebase-worktree' }] : undefined,
       );
     }
 
@@ -5334,11 +5595,30 @@ ${error.stderr}`,
     await this.runGitAction('create branch', () => this.gitManager.createBranch(this.getTaskDir(), name, startPoint, checkout));
   }
 
-  public async checkoutGitBranch(branch: string, createTracking?: boolean, takeOver?: boolean): Promise<void> {
+  public async checkoutGitBranch(branch: string, createTracking?: boolean, takeOver?: boolean, smartCheckout?: boolean): Promise<GitCheckoutResult> {
     if (takeOver && this.task.workingMode === 'worktree') {
       throw new Error('Taking over a branch is not available in worktree mode');
     }
-    await this.runGitAction('checkout', () => this.gitManager.checkoutBranch(this.getTaskDir(), branch, createTracking, takeOver));
+    return await this.runGitAction('checkout', async () => {
+      try {
+        const result = await this.gitManager.checkoutBranch(this.getTaskDir(), branch, createTracking, takeOver, smartCheckout);
+        if (result.conflictedFiles?.length) {
+          this.addLogMessage(
+            'warning',
+            `Switched branches with conflicts in: ${result.conflictedFiles.join(', ')}. Recovery stash: ${result.backupRef}`,
+            true,
+            undefined,
+            [{ id: 'resolve-conflicts-with-agent' }],
+            true,
+          );
+        } else if (result.backupRef) {
+          this.addLogMessage('info', `Smart Checkout completed. Recovery stash retained: ${result.backupRef}`, true);
+        }
+        return result;
+      } finally {
+        await this.sendUpdatedFilesUpdated();
+      }
+    });
   }
 
   public async deleteGitBranch(branch: string, force?: boolean): Promise<void> {
@@ -5447,26 +5727,21 @@ ${error.stderr}`,
 
         this.addLogMessage('loading', `Resolving ${filePath}...`, false, promptContext);
 
-        const ctx = await this.gitManager.collectConflictContext(directoryPath, filePath);
-
-        // Create temp directory structure for conflict files
         const conflictsDir = path.join(this.project.baseDir, AIDER_DESK_TMP_DIR, 'conflicts');
         const conflictFileDir = path.join(conflictsDir, filePath);
-        await fs.mkdir(path.dirname(conflictFileDir), { recursive: true });
-
-        // Create version files using the relative path structure
         const basePath = `${conflictFileDir}.base`;
         const oursPath = `${conflictFileDir}.ours`;
         const theirsPath = `${conflictFileDir}.theirs`;
 
-        // Write version files
-        await Promise.all([
-          ctx.base ? fs.writeFile(basePath, ctx.base, 'utf8') : Promise.resolve(),
-          ctx.ours ? fs.writeFile(oursPath, ctx.ours, 'utf8') : Promise.resolve(),
-          ctx.theirs ? fs.writeFile(theirsPath, ctx.theirs, 'utf8') : Promise.resolve(),
-        ]);
-
         try {
+          const ctx = await this.gitManager.collectConflictContext(directoryPath, filePath);
+          await fs.mkdir(path.dirname(conflictFileDir), { recursive: true });
+          await Promise.all([
+            ctx.base ? fs.writeFile(basePath, ctx.base, 'utf8') : Promise.resolve(),
+            ctx.ours ? fs.writeFile(oursPath, ctx.ours, 'utf8') : Promise.resolve(),
+            ctx.theirs ? fs.writeFile(theirsPath, ctx.theirs, 'utf8') : Promise.resolve(),
+          ]);
+
           const prompt = await this.promptsManager.getConflictResolutionPrompt(this, filePath, {
             ...ctx,
             basePath: ctx.base ? basePath : undefined,
@@ -5488,23 +5763,43 @@ ${error.stderr}`,
             abortController.signal,
           );
 
-          // Update context based on whether it was interrupted or resolved
-          if (promptContext.group) {
-            if (abortController.signal.aborted) {
+          if (abortController.signal.aborted) {
+            if (promptContext.group) {
               promptContext.group.name = `Resolution of ${filePath} interrupted`;
               promptContext.group.finished = true;
-              this.addLogMessage('warning', `Resolution of ${filePath} interrupted`, true, promptContext);
-              interruptedCount++;
-            } else {
-              promptContext.group.name = `Resolved ${filePath}`;
-              promptContext.group.finished = true;
-              this.addLogMessage('info', `Resolved ${filePath}`, true, promptContext);
-
-              // Stage the file
-              await execWithShellPath(`git add -- "${filePath}"`, {
-                cwd: directoryPath,
-              });
             }
+            this.addLogMessage('warning', `Resolution of ${filePath} interrupted`, true, promptContext);
+            interruptedCount++;
+            return;
+          }
+
+          const content = await fs.readFile(path.join(directoryPath, filePath), 'utf8');
+          if (/^(<{7,}|\|{7,}|={7,}|>{7,})(?:\s|$)/m.test(content)) {
+            throw new Error('Conflict markers remain in the file');
+          }
+
+          await execWithShellPath(`git add -- "${filePath}"`, {
+            cwd: directoryPath,
+          });
+
+          if (promptContext.group) {
+            promptContext.group.name = `Resolved ${filePath}`;
+            promptContext.group.finished = true;
+          }
+          this.addLogMessage('info', `Resolved ${filePath}`, true, promptContext);
+        } catch (error) {
+          const interrupted = abortController.signal.aborted;
+          const message = interrupted ? `Resolution of ${filePath} interrupted` : `Failed to resolve ${filePath}`;
+          if (promptContext.group) {
+            promptContext.group.name = message;
+            promptContext.group.finished = true;
+          }
+          if (interrupted) {
+            interruptedCount++;
+            this.addLogMessage('warning', message, true, promptContext);
+          } else {
+            logger.error(`Failed to resolve conflicts in ${filePath}:`, error);
+            this.addLogMessage('error', `${message}: ${error instanceof Error ? error.message : String(error)}`, true, promptContext);
           }
         } finally {
           // Clean up temp files
@@ -5516,8 +5811,14 @@ ${error.stderr}`,
 
       await Promise.all(resolutionPromises);
 
-      if (interruptedCount > 0 && interruptedCount < files.length) {
-        this.addLogMessage('warning', 'Some conflicts were resolved, but some were interrupted. You can continue the rebase.', true, undefined, []);
+      if (interruptedCount > 0) {
+        this.addLogMessage(
+          'warning',
+          'Conflict resolution was interrupted. Resolve all remaining conflicts before continuing the rebase.',
+          true,
+          undefined,
+          [],
+        );
       }
     } catch (error) {
       logger.error('Failed to resolve conflicts with agent:', error);
@@ -5530,9 +5831,9 @@ ${error.stderr}`,
       );
     } finally {
       await this.saveTask({ state: previousTaskState });
+      await this.sendUpdatedFilesUpdated();
+      await this.sendTaskGitStatusUpdated();
     }
-
-    await this.sendTaskGitStatusUpdated();
   }
 
   private isConflictError(error: unknown): boolean {
@@ -5580,7 +5881,7 @@ ${error.stderr}`,
   public reportGitActionError(action: string, error: unknown): void {
     const message = error instanceof GitError ? error.getErrorDetails() : error instanceof Error ? error.message : String(error);
     this.lastGitError = { action, message };
-    this.addLogMessage('error', message, true, undefined, ['resolve-git-error-with-agent']);
+    this.addLogMessage('error', message, true, undefined, [{ id: 'resolve-git-error-with-agent' }]);
   }
 
   public async resolveGitErrorWithAgent(): Promise<void> {
@@ -5735,6 +6036,9 @@ ${error.stderr}`,
     const messages = await sourceTask.getContextMessages();
     this.contextManager.setContextMessages(messages);
 
+    // Copy compaction checkpoints so undo actions in copied messages keep working
+    await this.contextManager.copyCompactionCheckpointsFrom(sourceTask.contextManager);
+
     await this.updateContextInfo();
 
     // Copy todos
@@ -5751,7 +6055,7 @@ ${error.stderr}`,
     }
   }
 
-  public async forkFrom(sourceTask: Task, messageId: string): Promise<void> {
+  public async forkFrom(sourceTask: Task, forkPoint: string | ContextMessage[], checkpointId?: string): Promise<void> {
     // Copy basic task data
     const sourceData = sourceTask.task;
     await this.saveTask({
@@ -5762,11 +6066,15 @@ ${error.stderr}`,
     const contextFiles = await sourceTask.getContextFiles();
     await this.addFiles(...contextFiles);
 
-    // Get messages up to and including the specified message
-    const forkedMessages = sourceTask.contextManager.getMessagesUpTo(messageId);
+    const forkedMessages = typeof forkPoint === 'string' ? sourceTask.contextManager.getMessagesUpTo(forkPoint) : forkPoint;
+    const checkpointToCopy = checkpointId ?? getMaxReferencedCheckpointId(forkedMessages);
+    if (checkpointToCopy) {
+      await this.contextManager.copyCompactionCheckpointsFrom(sourceTask.contextManager, checkpointToCopy);
+    }
 
     // Save forked messages into new task
-    this.contextManager.setContextMessages(forkedMessages);
+    this.contextManager.setContextMessages(forkedMessages, false);
+    await this.contextManager.save();
 
     await this.updateContextInfo();
 

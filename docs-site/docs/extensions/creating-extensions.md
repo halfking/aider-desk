@@ -30,6 +30,48 @@ export default class MyExtension implements Extension {
 }
 ```
 
+## Task-State Definitions
+
+Extensions can contribute additional task statuses through `getTaskStates(context)`. These extend the built-in states; they do not change task execution or replace built-in state IDs.
+
+```typescript
+import type { Extension, TaskStateDefinition } from '@aiderdesk/extensions';
+
+export default class WorkflowStates implements Extension {
+  getTaskStates(): TaskStateDefinition[] {
+    return [{
+      id: 'WAITING_FOR_QA',
+      name: 'Waiting for QA',
+      color: '#a78bfa',
+      priority: 65,
+    }];
+  }
+}
+```
+
+Each definition requires:
+
+- **`id`**: a stable, case-sensitive ID matching `[A-Za-z0-9][A-Za-z0-9_-]*`. Prefer a unique extension-specific prefix to avoid collisions. Do not rename IDs just to change display labels.
+- **`name`**: a non-empty, trimmed display name. Custom names are rendered literally as text, not as translation keys or HTML.
+- **`color`**: a hex color in `#RGB`, `#RGBA`, `#RRGGBB`, or `#RRGGBBAA` format. CSS expressions, URLs, and arbitrary class names are not accepted.
+- **`priority`**: a finite number controlling ascending **state selection order only**, not task sorting or execution priority. Negative and fractional priorities are allowed. Equal priorities sort by case-sensitive ID, using code-point order.
+
+Built-in priorities are Todo **10**, Ready for Implementation **20**, In Progress **30**, Interrupted **40**, Delegated **50**, More Info Needed **60**, Ready for Review **70**, and Done **80**. Their labels remain localized and their colors remain theme-aware. In Progress, Interrupted, and Delegated remain lifecycle-managed and are not offered as manual choices. Change state also remains unavailable on running or unsaved tasks. All registered custom states are manually selectable on saved, non-running tasks.
+
+Only initialized, enabled extensions contribute states. A project receives global contributions plus its own project extensions, never another project's extensions. Requests without a project receive only global contributions. `context` carries the requested project when available; a global request has no project context, so global extensions should check `context.getProjectDir()` before accessing project-only APIs.
+
+Built-in IDs always win collisions. For duplicate custom IDs, project extensions take precedence over global extensions; within each scope, extensions are ordered by case-sensitive extension ID, then file path. The first valid definition wins, including duplicates within one extension's array. Invalid entries and throwing/malformed contribution methods are logged and skipped without preventing other extensions from contributing.
+
+Definitions are re-fetched after extension load, unload, reload, enable/disable, and successful `saveConfigData()` calls. For changes made elsewhere (such as commands, file watchers, or background updates), call:
+
+```typescript
+context.triggerTaskStatesRefresh();
+```
+
+A project context refreshes that project's definitions; a global context refreshes all projects. The host exposes the merged list through `getTaskStateDefinitions(projectDir?)` (Electron IPC and `GET /extensions/task-states?projectDir=...`), and notifies renderers through `onExtensionUIRefresh` with `reloadTaskStates: true` and an optional `projectDir`.
+
+Assign a state using the existing task API, for example `await taskContext.updateTask({ state: 'WAITING_FOR_QA' })`. Registration is not required to preserve or assign an ID: unknown or removed IDs stay on tasks and render with a neutral color and an ID-derived fallback label. Only currently registered states participate in sidebar filtering; unknown states remain visible. New states default to visible without resetting saved filter choices, and explicit exclusions survive extension removal and re-registration.
+
 ## Single-File Extensions
 
 The simplest form is a single `.ts` or `.js` file in the extensions directory.
@@ -200,7 +242,7 @@ Extensions can render custom React components in various locations throughout th
 
 #### Available Placements
 
-UI components can be placed in 21 different locations throughout the interface:
+UI components can be placed in various locations throughout the interface (see the [API reference](./api-reference.md#uicomponentplacement) for the full list):
 
 | Placement | Location | Description |
 |-----------|----------|-------------|
@@ -222,6 +264,7 @@ UI components can be placed in 21 different locations throughout the interface:
 | `task-state-actions-all` | State actions | Action buttons visible in all states |
 | `tasks-sidebar-header` | Sidebar | Header of the tasks sidebar |
 | `tasks-sidebar-bottom` | Sidebar | Bottom of the tasks sidebar |
+| `workspace-section` | Workspace sidebar | Collapsible section (reorderable and hideable via section edit mode) |
 | `header-left` | Header bar | Left side of the main header |
 | `header-right` | Header bar | Right side of the main header |
 | `welcome-page` | Welcome screen | Full welcome page (when no task is open) |
@@ -406,6 +449,7 @@ The following components are available via `props.ui`:
 | Component | Description |
 |-----------|-------------|
 | `Button` | Standard button with variants (solid, outline) and colors (primary, secondary, tertiary, danger) |
+| `SplitButton` | Primary action button with an additional-actions dropdown; supports all Button variants, colors, and sizes |
 | `IconButton` | Button with icon only |
 | `Checkbox` | Checkbox input with label |
 | `Input` | Text input field |
@@ -420,6 +464,39 @@ The following components are available via `props.ui`:
 | `Tooltip` | Tooltip wrapper for hover content |
 | `LoadingOverlay` | Loading spinner with message |
 | `ConfirmDialog` | Confirmation dialog modal |
+
+#### SplitButton
+
+`ui.SplitButton` combines a primary `Button` with a separate arrow that opens an
+additional-actions menu. Selecting a menu item executes it immediately; it does
+not change the primary action. It supports the same `variant` (`contained`,
+`text`, `outline`), `color`, `size`, `disabled`, `tooltip`, and native button
+props as `Button`. These button props apply to the primary action; the arrow
+always has `type="button"` so it cannot submit a form.
+
+```jsx
+const handleMerge = () => executeExtensionAction('merge');
+const handleSquash = () => executeExtensionAction('squash');
+
+<ui.SplitButton
+  onClick={handleMerge}
+  variant="outline"
+  size="sm"
+  actions={[
+    { id: 'squash', label: 'Squash and merge', onClick: handleSquash },
+  ]}
+>
+  Merge
+</ui.SplitButton>
+```
+
+Each action requires a stable `id`, a `label` (text or JSX), and an `onClick`
+callback; `icon` (JSX) and `disabled` are optional. `disabled` on the component
+disables both halves. An empty `actions` array disables only the arrow.
+`menuLabel` overrides the arrow's localized accessible name (`More actions`).
+`className` styles the primary button; `containerClassName` styles the combined
+wrapper. The dropdown supports keyboard navigation, Escape, and outside-click
+dismissal, and is portaled to avoid clipping by parent containers.
 
 #### ModelSelector catalogs and extension-owned favorites
 

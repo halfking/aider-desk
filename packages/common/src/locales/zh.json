@@ -1,4 +1,23 @@
 {
+  "fileLink": {
+    "downloadTitle": "下载文件",
+    "downloadPrompt": "要下载此文件吗？",
+    "download": "下载",
+    "copyPath": "复制文件路径",
+    "openError": "无法打开文件。文件可能不存在或无法访问。",
+    "downloadError": "无法下载文件。文件可能不存在或无法访问。",
+    "copyError": "无法复制文件路径。",
+    "readonly": "只读模式下无法下载文件。您可以复制文件路径。"
+  },
+  "splitButton": {
+    "moreActions": "更多操作"
+  },
+  "startup": {
+    "downloading": "正在下载应用…",
+    "starting": "正在启动应用…",
+    "error": "无法加载 AiderDesk。请检查网络连接后重试。",
+    "retry": "重试"
+  },
   "projectTrust": {
     "title": "信任此项目？",
     "warning": "此项目包含代理、MCP 服务器或扩展。它们可能以您的用户权限运行恶意代码、访问文件和凭据，或将数据发送到外部服务。",
@@ -67,6 +86,8 @@
     "gitBranches": "显示 Git 分支"
   },
   "common": {
+    "forkBeforeCompaction": "从压缩前的状态分叉",
+    "restoreContextFailed": "无法恢复此压缩点。备份可能丢失或无法读取。",
     "autonomyManual": "手动",
     "autonomyGuided": "引导",
     "autonomyAutonomous": "自动",
@@ -188,6 +209,10 @@
         "3": ".env 和 .aider.conf.yaml 文件也会像使用 Aider 一样被读取"
       },
       "configureLater": "您也可以稍后在设置中进行配置。",
+      "modelTitle": "选择 Aider 模型",
+      "modelDescription": "选择新 Aider 任务默认使用的主模型。“自动”会从已配置的提供商中选择可用模型。您可以稍后在设置 → Aider 中更改这些默认值。",
+      "advancedSettings": "高级设置（可选）",
+      "noModels": "暂无可用模型。请返回上一步连接提供商，或使用“自动”继续，稍后在设置中配置提供商。",
       "fineTuneTitle": "微调 Aider（可选）",
       "fineTuneDescription": "高级用户可以配置额外的 Aider 设置和环境变量。此步骤完全可选，可以安全跳过。",
       "fineTuneNote": "注意：这些设置适用于想要自定义 Aider 行为的高级用户。大多数用户可以跳过此步骤，如需要可稍后在设置中配置。",
@@ -285,7 +310,12 @@
     "pasteServerAs": "粘贴您的服务器配置为:\n\n{{example}}\n\n或\n\n{{exampleNoParent}}\n\n或\n\n{{exampleBare}}",
     "invalidConfig": "无效配置",
     "emptyConfig": "配置不能为空",
-    "configHint": "您可以一次添加多个服务器，方法是粘贴包含多个服务器配置的 JSON 对象。您还可以在 env 和 args 中使用 ${projectDir} 来引用当前项目目录。",
+    "configHint": "您可以一次添加多个服务器，方法是粘贴包含多个服务器配置的 JSON 对象。您还可以在 env 和 args 中使用 ${projectDir} 来引用当前项目目录。\n\n可选的 \"scope\" 属性用于控制连接器共享（\"project\"、\"task\" 或 \"global\"）。",
+    "additionalProperties": "附加属性",
+    "scopeDescription": "控制服务器进程的共享方式：",
+    "scopeProject": "project（command 服务器的默认值）—— 在该项目的任务和工作树之间共享一个进程",
+    "scopeTask": "task —— 为每个任务/工作树运行独立进程（适用于依赖工作目录的服务器）",
+    "scopeGlobal": "global（url 服务器的默认值）—— 在所有项目之间共享一个进程",
     "viewExamples": "查看示例"
   },
   "model": {
@@ -484,6 +514,16 @@
     "getApiKeyLink": "获取 LLM API 密钥",
     "apiKey": "API 密钥"
   },
+  "atlasCloud": {
+    "getApiKeyLink": "获取 Atlas Cloud API 密钥",
+    "apiKey": "API 密钥"
+  },
+  "openLlm": {
+    "docsLink": "OpenLLM 设置指南",
+    "baseUrl": "基础 URL",
+    "apiKey": "API 密钥",
+    "apiKeyHint": "将 API 密钥留空即可使用已登录的本地守护进程。若使用云端，请将 https://www.openllm.sh/v1 与 API 密钥搭配使用。"
+  },
   "gemini": {
     "getApiKeyLink": "获取 Gemini API 密钥",
     "apiKey": "API 密钥",
@@ -581,6 +621,7 @@
     "lmstudio": "LM Studio",
     "litellm": "LiteLLM",
     "llmapi": "LLM API",
+    "atlascloud": "Atlas Cloud",
     "minimax": "Minimax",
     "mistral": "Mistral",
     "neuralwatt": "Neuralwatt",
@@ -588,6 +629,7 @@
     "openai": "OpenAI",
     "opencode": "OpenCode ZEN",
     "opencode-go": "OpenCode Go",
+    "openllm": "OpenLLM",
     "openai-compatible": "OpenAI Compatible",
     "openrouter": "OpenRouter",
     "requesty": "Requesty",
@@ -642,6 +684,20 @@
       "search": {
         "placeholder": "搜索扩展..."
       },
+      "filters": "筛选",
+      "noReadme": "此扩展没有可用的 README。",
+      "source": {
+        "allSources": "所有来源",
+        "official": "官方",
+        "community": "社区",
+        "custom": "自定义"
+      },
+      "sources": {
+        "title": "管理来源",
+        "manage": "管理来源",
+        "addRepository": "添加仓库",
+        "locked": "已锁定"
+      },
       "capabilities": {
         "all": "全部"
       },
@@ -659,8 +715,6 @@
       },
       "by": "作者",
       "enabled": "启用",
-      "active": "激活",
-      "disabled": "已禁用",
       "projectSpecific": "项目",
       "totalInstalls": "总安装量",
       "hasDependencies": "有依赖",
@@ -990,11 +1044,23 @@
       "optionsDocumentation": "查看文档了解可用选项：https://aider.chat/docs/faq.html#how-can-i-pass-command-line-options-to-aider",
       "envVarsDocumentation": "查看文档了解环境变量：https://aider.chat/docs/llms.html",
       "addRuleFiles": "将项目中的 `.aider-desk/rules` 目录下的规则文件添加为只读文件。",
-      "confirmBeforeEdit": "编辑文件前确认"
+      "confirmBeforeEdit": "编辑文件前确认",
+      "models": "模型",
+      "auto": "自动",
+      "inherited": "继承",
+      "automaticModel": "自动选择",
+      "inheritMainModel": "继承主模型",
+      "globalSettings": "全局",
+      "additionalOptions": "附加 Aider 选项",
+      "addRuleFilesLabel": "包含项目规则文件",
+      "projectEnvironmentHint": "项目中的键会覆盖同名全局环境变量，其他全局键仍然可用。"
     },
     "common": {
       "showSecrets": "显示密钥",
-      "learnMore": "了解更多"
+      "learnMore": "了解更多",
+      "scopeGlobal": "全局",
+      "previousContext": "上一个上下文",
+      "nextContext": "下一个上下文"
     },
     "notificationsEnabled": "通知已启用",
     "zoom": "缩放级别",
@@ -1110,6 +1176,8 @@
         "all": "全部",
         "loading": "正在加载记忆...",
         "empty": "未找到记忆。",
+        "search": "搜索",
+        "searchPlaceholder": "按内容筛选记忆...",
         "delete": "删除",
         "deleteAllForProject": "删除该项目的全部记忆",
         "deleteDialogTitle": "删除记忆",
@@ -1158,6 +1226,10 @@
       "turn": "第 {{number}} 轮",
       "userPrompt": "你的提问",
       "assistantReply": "最新回复",
+      "info": "信息",
+      "warning": "警告",
+      "error": "错误",
+      "goToLog": "跳转到{{label}}日志消息",
       "emptyPreview": "无文本预览",
       "goToMessage": "跳转到第 {{number}} 轮的{{label}}"
     },
@@ -1190,7 +1262,7 @@
     "appCrash": {
       "title": "出错了",
       "message": "发生了意外错误，应用程序无法继续运行。",
-      "reportIssue": "如果可以，请在 <a>https://github.com/hotovo/aider-desk/issues</a> 上报告此问题。谢谢。",
+      "reportIssue": "如果可以，请在 <a>https://github.com/magiksoft/aider-desk/issues</a> 上报告此问题。谢谢。",
       "reload": "重新加载",
       "details": "错误详情",
       "copy": "复制",
@@ -1368,6 +1440,8 @@
     "largeDiffMessage": "该文件有 {{count}} 行变更，加载完整差异可能较慢。",
     "largeDiffLoad": "加载差异",
     "commentsPanel": "变更请求",
+    "filesPanel": "文件",
+    "viewFiles": "查看文件",
     "noComments": "暂无变更请求。点击差异查看器中的行以添加请求。",
     "editComment": "编辑",
     "removeComment": "移除",
@@ -1450,7 +1524,8 @@
     "all": "全部",
     "oauth": {
       "connect": "连接",
-      "reopen": "重新打开",
+      "reopen": "重新打开登录页面",
+      "startOver": "重新开始",
       "connected": "已通过 OAuth 连接",
       "disconnect": "断开连接",
       "authorizing": "请在打开的浏览器窗口中完成身份验证。",
@@ -1513,7 +1588,10 @@
     "contextCompactingThresholdOff": "关闭",
     "contextCompactingThresholdTooltip": "当令牌使用量超过此阈值时，对话将自动压缩以节省空间。",
     "contextWindowNotSet": "未设置此模型的上下文窗口，因此自动压缩将无法工作。您可以在模型库中手动设置上下文窗口值。",
-    "thresholdTokens": "阈值令牌数"
+    "thresholdTokens": "阈值令牌数",
+    "compactConversation": "压缩对话",
+    "compact": "压缩",
+    "smartCompact": "智能压缩"
   },
   "commandOutput": {
     "command": "命令"
@@ -1528,6 +1606,9 @@
     "cacheReadTokens": "缓存读取令牌"
   },
   "compaction": {
+    "smartResult": "已进行第 {{level}} 级智能压缩：约 {{before}} → {{after}} 个令牌（节省约 {{saved}} 个）。",
+    "smartTargetMissed": "尝试最高级别后，仍超过 {{threshold}} 个令牌的阈值。",
+    "smartHeadroomMissed": "未超过压缩阈值，但尝试最高级别后仍高于 {{target}} 个令牌的目标。",
     "fileEdited": "文件已编辑（上下文已压缩）"
   },
   "thinkingAnswer": {
@@ -1730,7 +1811,7 @@
     "oldValue": "旧值",
     "newValue": "新值",
     "error": "错误：{{message}}",
-    "reportIssue": "请在 https://github.com/hotovo/aider-desk/issues 报告问题。",
+    "reportIssue": "请在 https://github.com/magiksoft/aider-desk/issues 报告问题。",
     "sideBySide": "并排",
     "unified": "统一",
     "compact": "紧凑",
@@ -1751,27 +1832,28 @@
     "autonomyAutonomousTooltip": "自主模式：代理不间断地规划和执行，直到任务完成。适用于您想离开的受信任任务。",
     "autonomyLockTooltip": "锁定后，新建任务将保持当前自主模式",
     "placeholders": {
-      "0": "更新 UserValidator 类以添加邮箱格式验证...",
-      "1": "修复 DataProcessor.processBatch() 中的内存泄漏，通过关闭...",
-      "2": "为 PaymentService.chargeCard() 添加错误处理，使用适当的...",
-      "3": "创建 React 组件 UserProfileCard，包含 props 接口...",
-      "4": "通过添加索引来优化 UserRepository.findByEmail() 中的 SQL 查询...",
-      "5": "使用 Jest 和模拟为 AuthController.login() 添加单元测试...",
-      "6": "在 ChartComponent 中实现缺失的 handleResize() 方法...",
-      "7": "更新 package.json 添加 TypeScript 依赖并配置...",
-      "8": "为 ContactForm 的 handleSubmit 函数添加输入验证...",
-      "9": "修复 calculateTotal() 中小数值被错误处理的 bug...",
-      "10": "使用 Winston 为 API 中间件添加请求日志记录...",
-      "11": "为 Node.js 应用创建多阶段构建的 Dockerfile...",
-      "12": "使用 express-rate-limit 为 /api/users 端点添加限流中间件...",
-      "13": "在 TodoService 中实现缺失的 deleteTodo() 函数...",
-      "14": "为 API 响应对象添加 TypeScript 接口...",
-      "15": "修复移动端菜单显示不正确的 CSS 问题...",
-      "16": "使用 dotenv 和 zod 添加环境变量验证...",
-      "17": "创建数据库迁移，为 users 表添加 'last_login' 列...",
-      "18": "为 React 应用添加错误边界以捕获组件错误...",
-      "19": "在 ProductList 的 fetchProducts 方法中实现分页逻辑..."
+      "0": "修复 auth.service.spec.ts 中失败的测试并解释根本原因...",
+      "1": "检查我上次的提交，查找 bug 并提出改进建议...",
+      "2": "/handoff 实现单元测试",
+      "3": "/compact 确保记住更新后的身份验证流程",
+      "4": "调查此堆栈跟踪，找出根本原因并修复...",
+      "5": "/skill:code-review-excellence 最后一次提交",
+      "6": "/create-agent 创建一个用于执行代码审查的新 agent",
+      "7": "/create-extension 我想在这个项目中创建一个扩展，它可以...",
+      "8": "/create-extension 让我们为我的用例构建以下工作流：...",
+      "9": "将 src/api 以只读方式加入上下文并分析身份验证流程...",
+      "10": "构建一个保存时自动 lint 并修复的自定义命令...",
+      "11": "实现跟随系统偏好的深色模式切换...",
+      "12": "将依赖更新到最新版本并修复破坏性变更...",
+      "13": "为 /api/users 添加限流中间件...",
+      "14": "附加截图并使用 React 组件重现此 UI...",
+      "15": "编写为 users 表添加 last_login 列的迁移...",
+      "16": "优化 findByEmail 中的慢查询并添加索引...",
+      "17": "设置用于类型检查和测试的 GitHub Actions 工作流...",
+      "18": "为 src/services/ 中的公共 API 生成 JSDoc...",
+      "19": "修复从前端调用 API 时的 CORS 错误..."
     },
+    "chatPlaceholder": "回复、微调或排队一个后续任务...",
     "questionPlaceholder": "...或建议其他内容",
     "queueTitle": "排队的提示",
     "queuedPrompt": "排队",
@@ -1812,7 +1894,8 @@
     "tools": "工具",
     "model": "模型",
     "selectProfile": "选择...",
-    "useAsProjectDefault": "设为项目默认"
+    "useAsProjectDefault": "设为项目默认",
+    "infoTooltip": "智能体（Agent）决定 AI 为任务使用哪些模型和工具——可在智能体之间切换，或将某个设为项目默认。您也可以直接让 AI 为您创建新的智能体配置。"
   },
   "projectBar": {
     "editFormatTooltip": "这是用于编辑代码的格式。更改它可能会导致模型表现不如预期。",
@@ -2003,6 +2086,7 @@
       "costBreakdown": "成本明细",
       "messageBreakdown": "消息明细",
       "modelUsageDistribution": "模型使用分布",
+      "modelCostDistribution": "模型成本分布",
       "inputTokens": "输入令牌",
       "outputTokens": "输出令牌",
       "noData": "所选时间段内无数据",
@@ -2039,6 +2123,10 @@
     "copyOutput": "复制终端输出到提示",
     "minimize": "最小化终端",
     "addTerminal": "添加新终端"
+  },
+  "projectTabs": {
+    "confirmCloseTitle": "关闭项目",
+    "confirmCloseMessage": "确定要关闭“{{project}}”吗？"
   },
   "contextMenu": {
     "copy": "复制",
@@ -2269,6 +2357,9 @@
     "caCertPathPlaceholder": "/path/to/ca.pem"
   },
   "git": {
+    "conflictsDescription": "在以下文件中检测到冲突。请手动解决或使用 AI 智能体协助。",
+    "smartCheckout": "智能检出",
+    "smartCheckoutMessage": "本地更改阻止切换到 {{branch}}。智能检出会暂存已跟踪和未跟踪文件的更改，切换分支，然后重新应用更改。部分更改可能会变为未暂存状态。如果发生冲突，可以在目标分支上解决。",
     "askpass": {
       "passwordTitle": "Git 身份验证",
       "usernameTitle": "Git 用户名",
@@ -2339,6 +2430,7 @@
     "behindCommits_other": "落后 {{count}} 个提交",
     "recentBranches": "最近",
     "checkoutBranch": "检出 '{{branch}}'",
+    "copyBranchName": "复制分支名称",
     "newBranchFrom": "从 '{{branch}}' 新建分支...",
     "createWorktreeFrom": "从 '{{branch}}' 创建工作树",
     "mergeBranchInto": "将 '{{branch}}' 合并到 '{{current}}'",

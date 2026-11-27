@@ -189,6 +189,7 @@ interface TaskContext {
   // Context Messages
   getContextMessages(): Promise<ContextMessage[]>;
   addContextMessage(message: ContextMessage, updateContextInfo?: boolean): Promise<void>;
+  activateSkill(skillName: string): Promise<[ContextAssistantMessage, ContextToolMessage] | null>;
   removeMessage(messageId: string): Promise<void>;
   removeLastMessage(): Promise<void>;
   removeMessagesUpTo(messageId: string): Promise<void>;
@@ -212,7 +213,7 @@ interface TaskContext {
 
   // User Interaction
   askQuestion(text: string, options?: QuestionOptions): Promise<string>;
-  addLogMessage(level: 'info' | 'error' | 'warning', message?: string): void;
+  addLogMessage(level: 'info' | 'error' | 'warning', message?: string, persistent?: boolean): void;
   addLoadingMessage(message?: string, finished?: boolean): void;
 
   // Todos
@@ -226,6 +227,7 @@ interface TaskContext {
   // Task Management
   updateTask(updates: Partial<TaskData>): Promise<TaskData>;
   getTaskDir(): string;
+  getTaskDataDir(): string;
   getTaskAgentProfile(): Promise<AgentProfile | null>;
   isInitialized(): boolean;
 
@@ -258,6 +260,16 @@ interface TaskContext {
   resumeTask(): Promise<void>;
 }
 ```
+
+### Skill activation for extension-owned agent loops
+
+`activateSkill(skillName)` uses core validation and content loading to activate a user-invocable skill. It persists the assistant tool-call and matching tool-result messages, updates the task UI/context info, and returns that message pair. It returns `null` if the skill is already active in the current user-message window. Validation or content-loading failures reject the promise. Do not persist the returned messages again.
+
+Manual `/skill:<name> [prompt]` commands reach `onAgentStarted` with the prefix stripped from `event.prompt` and the requested name in `event.skillsToActivate`. A skill-only command receives an execution prompt. Activation has not yet occurred: the normal core loop persists the user message and then activates requested skills **after** this hook.
+
+If your extension runs its own agent inside `onAgentStarted` and returns `blocked: true`, it bypasses those core steps. Persist the user context message with `addContextMessage()` first, then await `activateSkill()` for each requested name before sending to the external agent. Forward the returned tool-result content to that agent (for example, as skill blocks prepended to its prompt), while keeping the persisted user message plain. If activation returns `null`, reuse the existing activation content when needed; do not assume every requested skill will produce new messages. Searching only `event.contextMessages` cannot find newly requested activations.
+
+Extensions that leave execution to the normal core loop should let it handle activation; they may return an updated `skillsToActivate` list, including an empty list to clear requests. This API requires an updated AiderDesk main process; extension hot reload alone cannot add it to an older host.
 
 ### Read-only context generation
 
@@ -467,7 +479,7 @@ const myComponent: UIComponentDefinition = {
 
 ## UIComponentPlacement
 
-Available placement locations for UI components (28 total).
+Available placement locations for UI components (29 total).
 
 ```typescript
 type UIComponentPlacement =
@@ -506,6 +518,9 @@ type UIComponentPlacement =
   | 'tasks-sidebar-actions-right'       // Right side of tasks sidebar action area
   | 'tasks-sidebar-bottom'              // Bottom of tasks sidebar
   | 'task-sidebar-item-badges'          // Badges within each task sidebar item (per-task)
+
+  // Workspace
+  | 'workspace-section'           // Collapsible section in the workspace sidebar (reorderable and hideable via section edit mode)
 
   // Header
   | 'header-left'                 // Left side of main header
@@ -765,7 +780,7 @@ Providers that wrap another coding agent have additional responsibilities:
 - **Parent/subagent isolation:** the `sessionId` argument currently carries the AiderDesk task ID; subagents may share it with their parent. Scope native sessions and resource ownership per conversation/run rather than treating that ID as a unique native session.
 - **Host compatibility:** when the extension depends on a new core callback or streaming fix, test with the matching AiderDesk core. Hot-reloading the extension or refreshing the renderer does not update an older main process; update/build and restart the application.
 
-See [Claude Agent SDK](https://github.com/hotovo/aider-desk/tree/main/packages/extensions/extensions/claude-agent-sdk/) for a native-tool/MCP adapter and [Cursor SDK](https://github.com/hotovo/aider-desk/tree/main/packages/extensions/extensions/cursor-sdk/) for extension-owned agent/message orchestration.
+See [OpenCode Free](https://github.com/magiksoft/aider-desk/tree/main/packages/extensions/extensions/opencode-free/) for a native-tool/MCP adapter and [Cursor SDK](https://github.com/magiksoft/aider-desk/tree/main/packages/extensions/extensions/cursor-sdk/) for extension-owned agent/message orchestration.
 
 ### Example
 

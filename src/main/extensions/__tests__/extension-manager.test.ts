@@ -70,7 +70,11 @@ describe('ExtensionManager', () => {
     registerExtensionProviders: ReturnType<typeof vi.fn>;
     unregisterExtensionProviders: ReturnType<typeof vi.fn>;
   };
-  let eventManager: { sendSettingsUpdated: ReturnType<typeof vi.fn>; sendExtensionsUpdated: ReturnType<typeof vi.fn> };
+  let eventManager: {
+    sendExtensionUIRefresh: ReturnType<typeof vi.fn>;
+    sendSettingsUpdated: ReturnType<typeof vi.fn>;
+    sendExtensionsUpdated: ReturnType<typeof vi.fn>;
+  };
   let telemetryManager: Partial<TelemetryManager>;
 
   // Get references to mocked fs functions
@@ -102,6 +106,7 @@ describe('ExtensionManager', () => {
       unregisterExtensionProviders: vi.fn(),
     };
     eventManager = {
+      sendExtensionUIRefresh: vi.fn(),
       sendSettingsUpdated: vi.fn(),
       sendExtensionsUpdated: vi.fn(),
     };
@@ -426,6 +431,30 @@ describe('ExtensionManager', () => {
 
       await expect(manager.dispose()).resolves.not.toThrow();
       expect(manager.isInitialized()).toBe(false);
+    });
+
+    it('resolves dispatchEvent immediately with the unchanged event after dispose', async () => {
+      fsAccessMock.mockRejectedValue(new Error('Directory does not exist'));
+      (mockRegistry as Record<string, unknown>).getExtensions = vi.fn().mockReturnValue([]);
+      (mockRegistry as Record<string, unknown>).setInitialized = vi.fn();
+
+      await manager.init();
+      await manager.dispose();
+
+      const project = { baseDir: '/project' } as unknown as Project;
+      const event = { baseDir: '/project' };
+      await expect(manager.dispatchEvent('onProjectStopped', event, project)).resolves.toBe(event);
+    });
+
+    it('resolves waitForInit immediately once disposed', async () => {
+      fsAccessMock.mockRejectedValue(new Error('Directory does not exist'));
+      (mockRegistry as Record<string, unknown>).getExtensions = vi.fn().mockReturnValue([]);
+      (mockRegistry as Record<string, unknown>).setInitialized = vi.fn();
+
+      await manager.init();
+      await manager.dispose();
+
+      await expect(manager.waitForInit()).resolves.toBeUndefined();
     });
   });
 

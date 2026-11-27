@@ -1,5 +1,5 @@
 import { ExtensionDisplayAPI } from '@common/api';
-import { BrowserBootstrap, ExtensionUIComponent, ExtensionUIRefreshData, TaskData, TaskStateData } from '@common/types';
+import { BrowserBootstrap, ExtensionUIComponent, ExtensionUIRefreshData, TaskData, TaskStateData, TaskStateDefinition } from '@common/types';
 import { type AxiosInstance, create } from 'axios';
 import { io, Socket } from 'socket.io-client';
 
@@ -96,13 +96,20 @@ export class ReadonlyBrowserApi implements ExtensionDisplayAPI {
     return () => this.listeners.delete(callback);
   }
 
-  async getTasks(): Promise<TaskData[]> {
-    const response = await this.client.get<TaskData[]>('/tasks', { params: { projectDir: this.projectDir } });
+  async getTasks(includeArchived = false): Promise<TaskData[]> {
+    const response = await this.client.get<TaskData[]>('/tasks', { params: { projectDir: this.projectDir, includeArchived: String(includeArchived) } });
     return response.data;
   }
 
   async loadTask(taskId: string): Promise<TaskStateData> {
     const response = await this.client.get<TaskStateData>(`/tasks/${encodeURIComponent(taskId)}`, { params: { projectDir: this.projectDir } });
+    return response.data;
+  }
+
+  async getTaskStateDefinitions(projectDir?: string): Promise<TaskStateDefinition[]> {
+    const response = await this.client.get<TaskStateDefinition[]>('/extensions/task-states', {
+      params: { projectDir: projectDir ?? this.projectDir },
+    });
     return response.data;
   }
 

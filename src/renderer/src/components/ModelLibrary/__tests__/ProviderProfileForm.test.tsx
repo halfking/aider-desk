@@ -34,6 +34,7 @@ vi.mock('@/components/ModelLibrary/providers', () => ({
   AlibabaPlanParameters: () => <div>Alibaba Plan Parameters</div>,
   AnthropicParameters: () => <div>Anthropic Parameters</div>,
   AnthropicCompatibleParameters: () => <div>Anthropic Compatible Parameters</div>,
+  AtlasCloudParameters: () => <div>AtlasCloud Parameters</div>,
   AzureParameters: () => <div>Azure Parameters</div>,
   BedrockParameters: () => <div>Bedrock Parameters</div>,
   ClinePassParameters: () => <div>ClinePass Parameters</div>,
@@ -58,6 +59,7 @@ vi.mock('@/components/ModelLibrary/providers', () => ({
   SyntheticParameters: () => <div>Synthetic Parameters</div>,
   OpenCodeParameters: () => <div>OpenCode Parameters</div>,
   OpenCodeGoParameters: () => <div>OpenCode Go Parameters</div>,
+  OpenLlmParameters: () => <div>OpenLlm Parameters</div>,
 }));
 
 describe('ProviderProfileForm', () => {

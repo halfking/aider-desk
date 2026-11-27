@@ -12,6 +12,7 @@ import {
   EditFormat,
   EnvironmentVariable,
   ExtensionUIRefreshData,
+  TaskStateDefinition,
   FileEdit,
   InputHistoryData,
   LogData,
@@ -44,6 +45,7 @@ import {
   ResponseCompletedData,
   SettingsData,
   TaskData,
+  TaskExecutionMode,
   CreateTaskParams,
   TaskStateData,
   TerminalData,
@@ -61,6 +63,7 @@ import {
   MemoryEmbeddingProgress,
   BranchInfo,
   GitSyncCommits,
+  GitCheckoutResult,
   SwitchToLocalOptions,
   SwitchToWorktreeOptions,
   TaskGitStatus,
@@ -411,8 +414,33 @@ export class BrowserApi implements ApplicationAPI {
   restartAiderConnector(baseDir: string, taskId: string): void {
     this.post('/project/tasks/restart-aider-connector', { projectDir: baseDir, taskId });
   }
+  private async submitTaskOperation(endpoint: string, baseDir: string, taskId: string, body: Record<string, unknown> = {}): Promise<void> {
+    try {
+      await this.post(endpoint, {
+        ...body,
+        projectDir: baseDir,
+        taskId,
+        requestId: uuidv4(),
+        executionMode: TaskExecutionMode.RunInBackground,
+      });
+    } catch (error) {
+      const data: LogData = {
+        baseDir,
+        taskId,
+        level: 'error',
+        message: error instanceof Error ? error.message : String(error),
+        finished: true,
+      };
+      this.listeners.log.forEach((entry) => {
+        if ((!entry.baseDir || compareBaseDirs(entry.baseDir, baseDir, this.appOS || undefined)) && (!entry.taskId || entry.taskId === taskId)) {
+          entry.callback(data);
+        }
+      });
+    }
+  }
+
   runPrompt(baseDir: string, taskId: string, prompt: string, mode?: Mode, images?: string[]): void {
-    this.post('/run-prompt', { projectDir: baseDir, taskId, prompt, mode, images, requestId: uuidv4() });
+    void this.submitTaskOperation('/run-prompt', baseDir, taskId, { prompt, mode, images });
   }
   savePrompt(baseDir: string, taskId: string, prompt: string): Promise<void> {
     return this.post('/save-prompt', { projectDir: baseDir, taskId, prompt });
@@ -681,7 +709,7 @@ export class BrowserApi implements ApplicationAPI {
     });
   }
   initProjectRulesFile(baseDir: string, taskId: string, args?: string): Promise<void> {
-    return this.post('/project/init-rules', { projectDir: baseDir, taskId, args });
+    return this.submitTaskOperation('/project/init-rules', baseDir, taskId, { args });
   }
   getSkills(baseDir: string, taskId: string): Promise<SkillDefinition[]> {
     return this.get('/skills', { projectDir: baseDir, taskId });
@@ -737,13 +765,14 @@ export class BrowserApi implements ApplicationAPI {
   getMcpOAuthStatus(serverName: string, config?: McpServerConfig, projectDir?: string): Promise<McpOAuthStatusData> {
     return this.post('/mcp/oauth/status', { serverName, config, projectDir });
   }
-  async startMcpOAuth(serverName: string, config?: McpServerConfig, projectDir?: string): Promise<string> {
-    const response = await this.post<{ serverName: string; config?: McpServerConfig; projectDir?: string }, { authorizationUrl: string }>(
+  async startMcpOAuth(serverName: string, config?: McpServerConfig, projectDir?: string, reopen?: boolean): Promise<string> {
+    const response = await this.post<{ serverName: string; config?: McpServerConfig; projectDir?: string; reopen?: boolean }, { authorizationUrl: string }>(
       '/mcp/oauth/connect',
       {
         serverName,
         config,
         projectDir,
+        reopen,
       },
     );
     return response.authorizationUrl;
@@ -788,8 +817,11 @@ export class BrowserApi implements ApplicationAPI {
       messageId,
     });
   }
-  getTasks(baseDir: string): Promise<TaskData[]> {
-    return this.get('/project/tasks', { projectDir: baseDir });
+  forkTaskFromCheckpoint(baseDir: string, taskId: string, checkpointId: string): Promise<TaskData> {
+    return this.post('/project/tasks/fork-from-checkpoint', { projectDir: baseDir, taskId, checkpointId });
+  }
+  getTasks(baseDir: string, includeArchived = false): Promise<TaskData[]> {
+    return this.get('/project/tasks', { projectDir: baseDir, includeArchived: String(includeArchived) });
   }
   loadTask(baseDir: string, id: string): Promise<TaskStateData> {
     return this.post('/project/tasks/load', { projectDir: baseDir, id });
@@ -855,12 +887,7 @@ export class BrowserApi implements ApplicationAPI {
     await this.deleteWithBody('/project/remove-messages-up-to', { projectDir: baseDir, taskId, messageId });
   }
   compactConversation(baseDir: string, taskId: string, mode: Mode, customInstructions?: string): void {
-    this.post('/project/compact-conversation', {
-      projectDir: baseDir,
-      taskId,
-      mode,
-      customInstructions,
-    });
+    void this.submitTaskOperation('/project/compact-conversation', baseDir, taskId, { mode, customInstructions });
   }
 
   async smartCompactConversation(baseDir: string, taskId: string): Promise<void> {
@@ -870,20 +897,17 @@ export class BrowserApi implements ApplicationAPI {
     });
   }
 
-  async undoContextChange(baseDir: string, taskId: string): Promise<boolean> {
-    const result = await this.post<{ projectDir: string; taskId: string }, { undone: boolean }>('/project/undo-context-change', {
+  async undoContextChange(baseDir: string, taskId: string, checkpointId?: string): Promise<boolean> {
+    const result = await this.post<{ projectDir: string; taskId: string; checkpointId?: string }, { undone: boolean }>('/project/undo-context-change', {
       projectDir: baseDir,
       taskId,
+      checkpointId,
     });
     return result?.undone ?? false;
   }
 
   async handoffConversation(baseDir: string, taskId: string, focus?: string): Promise<void> {
-    await this.post('/project/handoff-conversation', {
-      projectDir: baseDir,
-      taskId,
-      focus,
-    });
+    await this.submitTaskOperation('/project/handoff-conversation', baseDir, taskId, { focus });
   }
 
   runCodeChangeRequests(baseDir: string, taskId: string, requests: ChangeRequestItem[], createNewTask?: boolean): void {
@@ -1114,14 +1138,7 @@ export class BrowserApi implements ApplicationAPI {
     return this.get<ModeDefinition[]>('/project/custom-modes', baseDir ? { projectDir: baseDir } : {});
   }
   runCustomCommand(baseDir: string, taskId: string, commandName: string, args: string[], mode: Mode, images?: string[]): Promise<void> {
-    return this.post('/project/custom-commands', {
-      projectDir: baseDir,
-      taskId,
-      commandName,
-      args,
-      mode,
-      images,
-    });
+    return this.submitTaskOperation('/project/custom-commands', baseDir, taskId, { commandName, args, mode, images });
   }
   isTerminalSupported(): boolean {
     return true;
@@ -1300,6 +1317,15 @@ export class BrowserApi implements ApplicationAPI {
     });
   }
 
+  async readImage(baseDir: string, taskId: string, filePath: string): Promise<string> {
+    const response = await this.post<{ projectDir: string; taskId: string; filePath: string }, { content: string }>('/project/read-image', {
+      projectDir: baseDir,
+      taskId,
+      filePath,
+    });
+    return response.content;
+  }
+
   async readFile(baseDir: string, taskId: string, filePath: string): Promise<string> {
     const response = await this.post<{ projectDir: string; taskId: string; filePath: string }, { content: string }>('/project/read-file', {
       projectDir: baseDir,
@@ -1350,13 +1376,21 @@ export class BrowserApi implements ApplicationAPI {
     });
   }
 
-  async checkoutGitBranch(baseDir: string, taskId: string, branch: string, createTracking?: boolean, takeOver?: boolean): Promise<void> {
-    await this.post('/project/git/branch/checkout', {
+  async checkoutGitBranch(
+    baseDir: string,
+    taskId: string,
+    branch: string,
+    createTracking?: boolean,
+    takeOver?: boolean,
+    smartCheckout?: boolean,
+  ): Promise<GitCheckoutResult> {
+    return this.post('/project/git/branch/checkout', {
       projectDir: baseDir,
       taskId,
       branch,
       createTracking,
       takeOver,
+      smartCheckout,
     });
   }
 
@@ -1426,10 +1460,7 @@ export class BrowserApi implements ApplicationAPI {
   }
 
   resolveGitErrorWithAgent(baseDir: string, taskId: string): Promise<void> {
-    return this.post('/project/git/resolve-error-with-agent', {
-      projectDir: baseDir,
-      taskId,
-    });
+    return this.submitTaskOperation('/project/git/resolve-error-with-agent', baseDir, taskId);
   }
 
   getTaskGitStatus(baseDir: string, taskId: string, targetBranch?: string): Promise<TaskGitStatus> {
@@ -1530,6 +1561,21 @@ export class BrowserApi implements ApplicationAPI {
     const response = await fetch(dataUrl);
     const blob = await response.blob();
     await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
+  }
+
+  async downloadFile(path: string): Promise<void> {
+    const response = await this.apiClient.post<Blob>('/system/download-file', { path }, { responseType: 'blob' });
+    const url = window.URL.createObjectURL(response.data);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = path.replace(/\\/g, '/').split('/').pop() || 'download';
+    document.body.appendChild(link);
+    try {
+      link.click();
+    } finally {
+      link.remove();
+      setTimeout(() => window.URL.revokeObjectURL(url), 1000);
+    }
   }
 
   async openPath(): Promise<boolean> {
@@ -1642,6 +1688,10 @@ export class BrowserApi implements ApplicationAPI {
       filePath,
       projectDir,
     });
+  }
+
+  getTaskStateDefinitions(projectDir?: string): Promise<TaskStateDefinition[]> {
+    return this.get('/extensions/task-states', { projectDir });
   }
 
   getExtensionUIComponents(placement?: string, projectDir?: string, taskId?: string): Promise<ExtensionUIComponent[]> {

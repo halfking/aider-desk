@@ -12,6 +12,7 @@ import { DisableToolCallStreaming } from './DisableToolCallStreaming';
 import {
   AnthropicParameters,
   AnthropicCompatibleParameters,
+  AtlasCloudParameters,
   AzureParameters,
   BedrockParameters,
   ClinePassParameters,
@@ -32,6 +33,7 @@ import {
   OpenAiParameters,
   OpenCodeParameters,
   OpenCodeGoParameters,
+  OpenLlmParameters,
   OpenRouterParameters,
   RequestyParameters,
   SyntheticParameters,
@@ -52,6 +54,7 @@ type ProviderParametersProps<T extends LlmProvider> = {
 const PROVIDER_PARAMETERS_MAP: Record<LlmProviderName, ComponentType<ProviderParametersProps>> = {
   anthropic: AnthropicParameters,
   'anthropic-compatible': AnthropicCompatibleParameters,
+  atlascloud: AtlasCloudParameters,
   azure: AzureParameters,
   bedrock: BedrockParameters,
   clinepass: ClinePassParameters,
@@ -72,6 +75,7 @@ const PROVIDER_PARAMETERS_MAP: Record<LlmProviderName, ComponentType<ProviderPar
   'openai-compatible': OpenAiCompatibleParameters,
   opencode: OpenCodeParameters,
   'opencode-go': OpenCodeGoParameters,
+  openllm: OpenLlmParameters,
   openrouter: OpenRouterParameters,
   requesty: RequestyParameters,
   synthetic: SyntheticParameters,

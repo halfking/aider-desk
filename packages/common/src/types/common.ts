@@ -19,7 +19,7 @@ import {
 } from '@common/agent';
 import { z } from 'zod';
 
-import { ContextFile, ContextMemoryMode, ContextMessage, PromptContext, UsageReportData } from './context';
+import { JSONValue, ContextFile, ContextMemoryMode, ContextMessage, PromptContext, UsageReportData } from './context';
 
 // Worktree schema definition
 export const WorktreeSchema = z.object({
@@ -275,14 +275,22 @@ export interface CommandOutputData {
 
 export type LogLevel = 'info' | 'warning' | 'error' | 'loading';
 
+export interface LogAction {
+  id: string;
+  data?: JSONValue;
+  alternativeActions?: LogAction[];
+}
+
 export interface LogData {
+  id?: string;
+  persistent?: boolean;
   baseDir: string;
   taskId: string;
   level: LogLevel;
   message?: string;
   finished?: boolean;
   promptContext?: PromptContext;
-  actionIds?: string[];
+  actions?: LogAction[];
   timestamp?: number;
 }
 
@@ -338,6 +346,7 @@ export interface UpdatedFile {
   commitMessage?: string;
   hasConflicts?: boolean;
   isUntracked?: boolean;
+  isDeleted?: boolean;
 }
 
 export interface UpdatedFilesUpdatedData {
@@ -425,7 +434,23 @@ export interface WindowState {
   isMaximized: boolean;
 }
 
+export const AiderSettingsSchema = z.object({
+  options: z.string(),
+  environmentVariables: z.string(),
+  addRuleFiles: z.boolean(),
+  autoCommits: z.boolean(),
+  cachingEnabled: z.boolean(),
+  watchFiles: z.boolean(),
+  confirmBeforeEdit: z.boolean(),
+  mainModel: z.string().nullable().optional(),
+  weakModel: z.string().nullable().optional(),
+  architectModel: z.string().nullable().optional(),
+});
+
+export type AiderSettingsData = z.infer<typeof AiderSettingsSchema>;
+
 export const ProjectSettingsSchema = z.object({
+  aider: AiderSettingsSchema.partial().optional(),
   // @deprecated: These properties are deprecated in favor of task-level settings
   // They are kept for backward compatibility and as defaults for new tasks
   mainModel: z.string(),
@@ -767,7 +792,7 @@ export interface MemoryConfig {
 }
 
 export interface ExtensionsConfig {
-  repositories: string[];
+  customRepositories: string[];
   disabled: string[];
 }
 
@@ -804,15 +829,7 @@ export interface SettingsData {
   diffViewMode?: DiffViewMode;
   messageViewMode?: MessageViewMode;
   showMessageMap?: boolean;
-  aider: {
-    options: string;
-    environmentVariables: string;
-    addRuleFiles: boolean;
-    autoCommits: boolean;
-    cachingEnabled: boolean;
-    watchFiles: boolean;
-    confirmBeforeEdit: boolean;
-  };
+  aider: AiderSettingsData;
   preferredModels: string[];
 
   llmProviders: {
@@ -972,12 +989,29 @@ export interface McpTool {
   inputSchema: McpToolInputSchema;
 }
 
+export enum McpServerScope {
+  /** One connector per task working directory. Use for working-directory-dependent servers to keep worktree tasks isolated. */
+  Task = 'task',
+  /** One connector shared by all tasks of the same project, including worktree tasks (default for stdio servers). */
+  Project = 'project',
+  /** One connector shared across all projects (default for remote url servers). */
+  Global = 'global',
+}
+
 export interface McpServerConfig {
   command?: string;
   args?: string[];
   env?: Readonly<Record<string, string>>;
   url?: string;
   headers?: Readonly<Record<string, string>>;
+  /**
+   * Connector sharing scope. Defaults to `Project` for stdio servers (one shared process per project,
+   * reused across the project's tasks and worktrees) and `Global` for remote (url) servers. Set to
+   * `Task` for a working-directory-dependent server (e.g. a filesystem server with a relative path) so
+   * each worktree task gets its own process in its own working directory; a `${taskDir}` placeholder
+   * implies `Task`. An explicit value always wins.
+   */
+  scope?: McpServerScope;
 }
 
 export enum McpOAuthStatus {
@@ -1044,7 +1078,7 @@ export interface TaskContext {
 }
 
 export interface TaskStateData {
-  messages: (ResponseCompletedData | UserMessageData | ToolData)[];
+  messages: (ResponseCompletedData | UserMessageData | ToolData | LogData)[];
   files: ContextFile[];
   todoItems: TodoItem[];
   question: QuestionData | null;
@@ -1137,6 +1171,13 @@ export enum DefaultTaskState {
   ReadyForReview = 'READY_FOR_REVIEW',
   ReadyForImplementation = 'READY_FOR_IMPLEMENTATION',
   Done = 'DONE',
+}
+
+export interface TaskStateDefinition {
+  id: string;
+  name: string;
+  color: string;
+  priority: number;
 }
 
 export const DEFAULT_TASK_STATES = new Set<string>(Object.values(DefaultTaskState));
@@ -1343,6 +1384,7 @@ export interface ExtensionUIRefreshData {
   componentId?: string;
   taskId?: string;
   reloadComponents?: boolean;
+  reloadTaskStates?: boolean;
 }
 
 export interface ExtensionsUpdatedData {
@@ -1377,6 +1419,7 @@ export type InputPromptType = 'password' | 'text' | 'confirmation';
 
 export interface InputPromptData {
   id: string;
+  dismissed?: boolean;
   title?: string;
   titleParams?: Record<string, string | number>;
   message: string;

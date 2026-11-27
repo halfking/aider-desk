@@ -2,10 +2,89 @@
 
 ## [UNRELEASED]
 
+- added animated typing placeholder with workflow-based examples to the prompt field
+- updated @huggingface/transformers to 4.3.2 to fix npm installation failures on Linux x64 caused by the broken onnxruntime-node CUDA download, with a documented ONNXRUNTIME_NODE_INSTALL=skip workaround
+- improved multi-instance task durability by preventing a second app instance from restarting tasks that are still running elsewhere, using journal heartbeats and a staleness re-check on startup
+- improved streaming markdown rendering performance by parsing only unsettled suffixes, rendering top-level blocks as memoized components, and skipping math plugins on non-math blocks
+- improved automatic smart compaction to try stronger levels in one run, report estimated token savings, and show when the context still exceeds the threshold
+- fixed Undo of compaction points not working in forked and duplicated tasks by copying their compaction checkpoint files to the new task
+
+## [0.93.0]
+
+- added workspace-section UI component placement for extensions, rendered as a reorderable and hideable section in the workspace sidebar
+- added skill activation to the extension TaskContext API for external agent integrations
+- fixed task sidebar menus and submenus not following their task items when scrolling
+- fixed Git branch submenus appearing outside the viewport on small screens
+- improved the updated files diff modal to be usable on portrait mobile with slide-in file and change request drawers
+- renamed bundled creator skills to create-agent and create-extension and added matching slash-command aliases
+- added AIDER_DESK_DISABLE_RECOVERY to suppress automatic task recovery and startup journal cleanup in secondary instances
+- added strikethrough styling for deleted files in the Updated Files tree
+- redesigned extensions settings with source filtering (official, community, custom), compact extension list and README dialog
+- fixed Thinking... remaining visible when opening tasks completed from another client
+- fixed tasks hanging on load when an extension asks a question during worktree creation
+- fixed long file paths not fitting into file tool message tooltips
+- improved project tabs to reveal the close button on hover with a confirmation dialog, and added a close button to the mobile project menu
+- added content search to the memories list in memory settings and improved its layout with a fixed-width scope select and scrollable page
+- fixed tool follow-ups failing on OpenCode Go Luna and Muse models
+- added cross-origin MCP OAuth issuer discovery, separate reopen/start-over sign-in controls, and styled OAuth callback pages
+- extended the onAgentStepFinished extension hook with error-step dispatch, step metadata, loop continuation control (continue), and mid-run model switching (modelId)
+- fixed headless npm install crashing at startup with "Cannot find module 'electron'"
+- added app version resolution for headless and docker deployments (telemetry, versions API, OpenCode Go User-Agent, AIDER_DESK_VERSION env override)
+- fixed app shutdown timing out and forcing exit when projects with initialized tasks were open, by disposing extensions after project cleanup and skipping interrupts for idle tasks
+- added a compact button next to the token usage bar to manually trigger conversation compaction (compact or smart compact)
+- updated the ClinePass model list with newly available models, removed deprecated ones, and refreshed reference pricing
+- improved smart compaction of file edits to use a consolidated user-side note instead of synthetic assistant messages, preventing models from imitating the placeholder instead of calling edit tools
+
+## [0.92.0]
+
+- improved database write performance by enabling SQLite WAL mode to reduce UI freezes under concurrent agents
+- fixed amend commits including unselected staged changes instead of respecting the selected files
+- fixed misleading Git warnings when worktree directories were removed during file refresh
+- improved responsiveness when returning to the app by limiting Git refreshes to the active task and avoiding redundant requests
+- fixed task sidebar date grouping ignoring the year and merging older tasks into current-year day groups
+- added OpenLLM provider as first-class provider
+- fixed missing German translations in main-process messages
+- fixed Langfuse tracing with trailing slashes in host URLs
+- added copy branch name action to Git branch menus
+- improved task loading by loading archived tasks only when shown and persisted task filters per project
+- added getTaskDataDir to the extension TaskContext API
+- fixed commit message generation excluding selected untracked files
+- improved app shutdown performance by disabling unintended OpenTelemetry log and metric exporters
+- fixed manual skill commands not running without a prompt and ensured the user message appears before skill activation
+- added local Markdown image rendering with clickable thumbnails and expanded previews in agent responses
+- fixed absolute file path links in messages to open locally on desktop and offer downloads in browsers
+- added task ID matching to the task sidebar search filter
+- added extension APIs for private input dialogs and per-command bash execution setup
+- fixed agent conflict resolution reporting success and staging unresolved files after agent errors
+- added getTaskStates to the Extension API to support custom task states
+- added configurable MCP server scope (task/project/global) that shares connectors across tasks by default and frees them on task or project close to reduce process and memory usage
+- added a cost-by-model pie chart alongside token usage in the Usage Dashboard
+- added Atlas Cloud as first class provider
+- improved extension loading startup performance by caching transpiled files on disk
+- updated OpenCode Go endpoints and model routing
+- improved programmatic tool calls to accept alternative tool name separators and fixed collision-suffixed tool names
+- fixed failed and inactive tasks resuming after restarts, cleaned up stale recovery journals, and ensured redo interrupted the current run
+- added cancellation support to the onToolFinished extension hook
+- added severity-colored log message markers with previews and navigation to the message map
+
+## [0.91.0]
+
 - fixed OS command injection via commit messages and file paths in git operations
 - fixed terminal startup cleanup and retries, cancelling abandoned initialization and waiting for the fitted emulator before creating its shell session
 - added Italian locale
 - safely render non-JSON subagent tool results
+- added browser loading progress with retry support and improved startup downloads with bundle minification, compression, and caching
+- fixed timeouts for long-running browser prompts and task operations while preserving CLI streaming
+- fixed database errors during app shutdown by waiting for project and task cleanup to finish
+- added support for payload data in log message actions while preserving existing action behavior
+- added reusable split buttons with additional-action menus and support for UI extensions
+- fixed terminal text input on Wayland with IBus while preserving keyboard and composition handling
+- added an option to fork tasks from pre-compaction history through the Undo dropdown while preserving the current task
+- fixed Langfuse Cloud agent tracing by migrating to OpenTelemetry ingestion and flushing traces on shutdown
+- fixed concurrent git mutations racing on one repository via unified repo-level locking and made worktree uncommitted-changes recovery preserve both change sets
+- added Smart Checkout to carry uncommitted changes across branches with conflict resolution and recovery backups
+- added support for file links in messages with desktop opening and browser downloads or path copying
+- added project-level Aider settings overrides and Main, Weak, and Architect model defaults with automatic selection and inheritance
 
 ## [0.90.0]
 
@@ -97,6 +176,7 @@
 
 ## [0.85.0]
 
+- added Atlas Cloud provider
 - added file watcher for refreshing task files, worktree status and autocompletion while a task runs
 - added find in file support to the file editor with Ctrl+F / Cmd+F
 - fixed duplicate keys in git branches popup rows

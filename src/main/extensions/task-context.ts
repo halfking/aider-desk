@@ -62,6 +62,10 @@ export class TaskContextImpl implements TaskContext {
     await this.task.addContextMessage(message, updateContextInfo);
   }
 
+  async activateSkill(skillName: string) {
+    return this.task.activateSkill(skillName);
+  }
+
   async removeMessage(messageId: string): Promise<void> {
     await this.task.removeMessage(messageId);
   }
@@ -123,6 +127,10 @@ export class TaskContextImpl implements TaskContext {
 
   getTaskDir(): string {
     return this.task.getTaskDir();
+  }
+
+  getTaskDataDir(): string {
+    return this.task.getTaskDataDir();
   }
 
   async getAddableFiles(searchRegex?: string): Promise<string[]> {
@@ -262,8 +270,8 @@ export class TaskContextImpl implements TaskContext {
     return this.task.answerQuestion(answer, userInput);
   }
 
-  addLogMessage(level: 'info' | 'error' | 'warning', message?: string): void {
-    this.task.addLogMessage(level, message);
+  addLogMessage(level: 'info' | 'error' | 'warning', message?: string, persistent = false): void {
+    this.task.addLogMessage(level, message, false, undefined, undefined, persistent);
   }
 
   addLoadingMessage(message?: string, finished?: boolean): void {
