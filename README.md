@@ -190,6 +190,16 @@ AiderDesk is released under the [Apache License 2.0](LICENSE).
 
 
 
+
+### 2026-11-28（24h 同步轮自动登记）
+
+- **perf**（4 笔）：perf: add incremental settled-prefix scanning and Set allFiles lookup
+- **chore**（3 笔）：chore: update extension install counts
+- **feat**（2 笔）：feat: smart compact to a target below the threshold and fix JSON token estimation
+- **fix**（2 笔）：fix: copy compaction checkpoints when forking or duplicating tasks
+- **docs**（2 笔）：docs: updated star history
+- 合计 13 笔提交（详见 git log --since='24 hours ago'）
+
 ### 2026-11-11
 
 - chore: 自动同步更新 - 20261111 (huangzhouzixuan, 2 分钟前)
