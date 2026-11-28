@@ -8,6 +8,12 @@
 - improved streaming markdown rendering performance by parsing only unsettled suffixes, rendering top-level blocks as memoized components, and skipping math plugins on non-math blocks
 - improved automatic smart compaction to try stronger levels in one run, report estimated token savings, and show when the context still exceeds the threshold
 - fixed Undo of compaction points not working in forked and duplicated tasks by copying their compaction checkpoint files to the new task
+- added task identity to the agent system prompt: TaskId, ParentTaskId for subtasks, and TaskDataDir in the SystemInformation section
+- fixed grep results dropping matches in files with -<digits>- in their names by parsing ripgrep output with --null instead of a path-guessing regex
+- fixed global rule files missing from the system prompt on Windows by expanding home-relative rule paths built with the platform separator
+- fixed imported extension helper modules (.mjs, .cjs, plain .js) staying cached after an extension was edited and reloaded
+- fixed dropped files being silently ignored in browser mode by showing a warning that local file drops are not supported there
+- fixed projects failing to load with a context-save-internal lock timeout by scoping context save locks per project and retrying task loading after a failure
 
 ## [0.93.0]
 
