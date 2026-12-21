@@ -32,6 +32,7 @@ import {
   TASKS_TOOL_RUN_PROMPT,
   TASKS_TOOL_SEARCH_TASK,
   TASKS_TOOL_SEARCH_PARENT_TASK,
+  TASKS_TOOL_UPDATE_TASK,
 } from '@common/tools';
 import {
   isCommandOutputMessage,
@@ -69,6 +70,7 @@ import { GetTaskToolMessage } from './GetTaskToolMessage';
 import { GetTaskMessageToolMessage } from './GetTaskMessageToolMessage';
 import { CreateTaskToolMessage } from './CreateTaskToolMessage';
 import { DeleteTaskToolMessage } from './DeleteTaskToolMessage';
+import { UpdateTaskToolMessage } from './UpdateTaskToolMessage';
 import { RunPromptToolMessage } from './RunPromptToolMessage';
 import { SearchTaskToolMessage } from './SearchTaskToolMessage';
 import { SearchParentTaskToolMessage } from './SearchParentTaskToolMessage';
@@ -91,6 +93,8 @@ type Props = {
   compact?: boolean;
   showThinking?: boolean;
   hideMessageBar?: boolean;
+  inProgress?: boolean;
+  isLast?: boolean;
   remove?: () => void;
   redo?: () => void;
   edit?: (content: string, images?: string[]) => void;
@@ -108,6 +112,8 @@ const MessageBlockComponent = ({
   compact = false,
   hideMessageBar = false,
   showThinking = true,
+  inProgress = false,
+  isLast = false,
   remove,
   redo,
   edit,
@@ -166,6 +172,8 @@ const MessageBlockComponent = ({
         compact={compact}
         showThinking={showThinking}
         hideMessageBar={hideMessageBar}
+        inProgress={inProgress}
+        isLast={isLast}
       />
     );
   }
@@ -382,6 +390,17 @@ const MessageBlockComponent = ({
                 onRemoveUpTo={onRemoveUpTo}
               />
             );
+          case TASKS_TOOL_UPDATE_TASK:
+            return (
+              <UpdateTaskToolMessage
+                message={toolMessage}
+                onRemove={remove}
+                compact={compact}
+                hideMessageBar={hideMessageBar}
+                onFork={onFork}
+                onRemoveUpTo={onRemoveUpTo}
+              />
+            );
           default:
             break;
         }
@@ -505,6 +524,8 @@ const arePropsEqual = (prevProps: Props, nextProps: Props): boolean => {
     prevProps.renderMarkdown !== nextProps.renderMarkdown ||
     prevProps.compact !== nextProps.compact ||
     prevProps.hideMessageBar !== nextProps.hideMessageBar ||
+    prevProps.inProgress !== nextProps.inProgress ||
+    prevProps.isLast !== nextProps.isLast ||
     (prevProps.remove !== nextProps.remove && (prevProps.remove === undefined) !== (nextProps.remove === undefined)) ||
     (prevProps.redo !== nextProps.redo && (prevProps.redo === undefined) !== (nextProps.redo === undefined)) ||
     (prevProps.edit !== nextProps.edit && (prevProps.edit === undefined) !== (nextProps.edit === undefined))

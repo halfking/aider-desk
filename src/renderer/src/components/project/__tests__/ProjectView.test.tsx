@@ -152,8 +152,8 @@ vi.mock('@/components/Workspace/FileEditorModal', async () => {
   return {
     FileEditorModal: ({ baseDir }: { baseDir: string }) => {
       const openFiles = useFileEditorStore((state) => state.projectsMap.get(baseDir)?.openFiles ?? []);
-      const activeFilePath = useFileEditorStore((state) => state.projectsMap.get(baseDir)?.activeFilePath ?? null);
-      const activeFile = openFiles.find((file) => file.path === activeFilePath) ?? null;
+      const activeTabKey = useFileEditorStore((state) => state.projectsMap.get(baseDir)?.activeTabKey ?? null);
+      const activeFile = openFiles.find((file) => `${file.taskId}::${file.path}` === activeTabKey) ?? null;
       return <div data-testid="file-editor-modal" data-base-dir={baseDir} data-file-path={activeFile?.path} data-task-id={activeFile?.taskId} />;
     },
   };
@@ -508,6 +508,52 @@ describe('ProjectView', () => {
     expect(screen.getByTestId('file-editor-modal')).toBeVisible();
     expect(useFileEditorStore.getState().projectsMap.get(emptyProjectDir)?.openFiles).toEqual([]);
     fireEvent.keyUp(document, { key: 'e', code: 'KeyE', ctrlKey: true });
+  });
+
+  const getActiveTaskView = () => screen.getAllByTestId('task-view').find((el) => el.getAttribute('data-active') === 'true');
+
+  const renderForTaskCycling = async () => {
+    mockApi.getTasks.mockResolvedValue([
+      { id: 'task-1', name: 'Task 1', baseDir: projectDir, updatedAt: '2023-01-01T00:00:00Z' },
+      { id: 'task-2', name: 'Task 2', baseDir: projectDir, updatedAt: '2023-01-03T00:00:00Z' },
+      { id: 'task-3', name: 'Task 3', baseDir: projectDir, updatedAt: '2023-01-02T00:00:00Z' },
+    ] as TaskData[]);
+    render(
+      <HotkeysProvider initiallyActiveScopes={['task']}>
+        <ProjectView projectDir={projectDir} isProjectActive={true} initialTaskId="task-2" />
+      </HotkeysProvider>,
+    );
+    await waitFor(() => expect(getActiveTaskView()).toHaveTextContent('Task 2'));
+  };
+
+  it('cycles forward through tasks with Ctrl+Tab while held and toggles to the previous task after release', async () => {
+    await renderForTaskCycling();
+
+    // Sorted task order (most recently updated first): task-2, task-3, task-1
+    fireEvent.keyDown(document, { key: 'Tab', ctrlKey: true });
+    await waitFor(() => expect(getActiveTaskView()).toHaveTextContent('Task 3'));
+
+    // Releasing Ctrl resets the hold state
+    fireEvent.keyUp(document, { key: 'Control' });
+
+    // The next Ctrl+Tab toggles back to the task that was active before the step
+    fireEvent.keyDown(document, { key: 'Tab', ctrlKey: true });
+    await waitFor(() => expect(getActiveTaskView()).toHaveTextContent('Task 2'));
+
+    // Further presses while held continue forward through the task list
+    fireEvent.keyDown(document, { key: 'Tab', ctrlKey: true });
+    await waitFor(() => expect(getActiveTaskView()).toHaveTextContent('Task 3'));
+
+    fireEvent.keyUp(document, { key: 'Control' });
+  });
+
+  it('cycles backward through tasks with Ctrl+Shift+Tab', async () => {
+    await renderForTaskCycling();
+
+    fireEvent.keyDown(document, { key: 'Tab', ctrlKey: true, shiftKey: true });
+    await waitFor(() => expect(getActiveTaskView()).toHaveTextContent('Task 1'));
+
+    fireEvent.keyUp(document, { key: 'Control' });
   });
 
   it('opens the editor only in the active project with Ctrl+E after switching projects', async () => {

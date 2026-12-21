@@ -4,10 +4,14 @@ import type { Store } from '@/store';
 
 const createManager = () => ({
   init: vi.fn().mockResolvedValue(undefined),
+  listen: vi.fn().mockResolvedValue(undefined),
   close: vi.fn().mockResolvedValue(undefined),
   dispose: vi.fn().mockResolvedValue(undefined),
   destroy: vi.fn().mockResolvedValue(undefined),
   stop: vi.fn(),
+  isEnabled: vi.fn().mockReturnValue(false),
+  setOnServerStopped: vi.fn(),
+  disconnectNonConnectorClients: vi.fn(),
 });
 
 const modules: Record<string, string[]> = {
@@ -35,7 +39,7 @@ const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn() };
 
 const init = async () => {
   const { initManagers } = await import('../managers');
-  const store = { getSettings: vi.fn().mockReturnValue({ language: 'en' }) } as unknown as Store;
+  const store = { getSettings: vi.fn().mockReturnValue({ language: 'en' }), getProviders: vi.fn().mockReturnValue([]) } as unknown as Store;
   const on = vi.spyOn(process, 'on').mockReturnValue(process);
   try {
     return await initManagers(store);

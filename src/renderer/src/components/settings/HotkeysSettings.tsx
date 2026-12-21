@@ -82,8 +82,6 @@ export const HotkeysSettings = ({ settings, setSettings }: Props) => {
             {renderHotkeyConfig('projectHotkeys', 'usageDashboard', t('settings.hotkeys.usageDashboard'))}
             {renderHotkeyConfig('projectHotkeys', 'modelLibrary', t('settings.hotkeys.modelLibrary'))}
             {renderHotkeyConfig('projectHotkeys', 'settings', t('settings.hotkeys.settings'))}
-            {renderHotkeyConfig('projectHotkeys', 'cycleNextProject', t('settings.hotkeys.cycleNextProject'))}
-            {renderHotkeyConfig('projectHotkeys', 'cyclePrevProject', t('settings.hotkeys.cyclePrevProject'))}
             {renderHotkeyConfig('projectHotkeys', 'openEditor', t('settings.hotkeys.openEditor'))}
             {renderHotkeyConfig('projectHotkeys', 'switchProject1', t('settings.hotkeys.switchProject', { number: 1 }))}
             {renderHotkeyConfig('projectHotkeys', 'switchProject2', t('settings.hotkeys.switchProject', { number: 2 }))}
@@ -100,8 +98,12 @@ export const HotkeysSettings = ({ settings, setSettings }: Props) => {
         <Section id="hotkeys-task" title={t('settings.hotkeys.taskHotkeys')}>
           <div className="px-5 py-3 space-y-1">
             {renderHotkeyConfig('taskHotkeys', 'focusPrompt', t('settings.hotkeys.focusPrompt'))}
+            {renderHotkeyConfig('taskHotkeys', 'cycleMessageViewMode', t('uiActions.cycleMessageViewMode'))}
+            {renderHotkeyConfig('taskHotkeys', 'toggleMessageStyle', t('uiActions.toggleMessageStyle'))}
             {renderHotkeyConfig('taskHotkeys', 'newTask', t('settings.hotkeys.newTask'))}
             {renderHotkeyConfig('taskHotkeys', 'closeTask', t('settings.hotkeys.closeTask'))}
+            {renderHotkeyConfig('taskHotkeys', 'cycleNextTask', t('settings.hotkeys.cycleNextTask'))}
+            {renderHotkeyConfig('taskHotkeys', 'cyclePrevTask', t('settings.hotkeys.cyclePrevTask'))}
             {renderHotkeyConfig('taskHotkeys', 'switchTask1', t('settings.hotkeys.switchTask', { number: 1 }))}
             {renderHotkeyConfig('taskHotkeys', 'switchTask2', t('settings.hotkeys.switchTask', { number: 2 }))}
             {renderHotkeyConfig('taskHotkeys', 'switchTask3', t('settings.hotkeys.switchTask', { number: 3 }))}
@@ -135,6 +137,7 @@ export const HotkeysSettings = ({ settings, setSettings }: Props) => {
           <div className="px-5 py-3 space-y-1">
             {renderHotkeyConfig('dialogHotkeys', 'browseFolder', t('settings.hotkeys.browseFolder'))}
             {renderHotkeyConfig('dialogHotkeys', 'commandPalette', t('settings.hotkeys.commandPalette'))}
+            {renderHotkeyConfig('dialogHotkeys', 'commandPaletteFiles', t('settings.hotkeys.commandPaletteFiles'))}
           </div>
         </Section>
       </div>

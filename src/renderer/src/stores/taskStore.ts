@@ -33,8 +33,21 @@ export const EMPTY_TASK_STATE: TaskState = {
 export const EMPTY_MESSAGES: Message[] = [];
 
 const taskPendingMessages = new Map<string, Message[]>();
+const everLoadedTaskIds = new Set<string>();
 const lastActiveAtThrottleMap = new Map<string, number>();
+const pendingOlderMessagesCancelMap = new Map<string, () => void>();
 const TOUCH_THROTTLE_MS = 60_000;
+
+export const registerPendingOlderMessages = (taskId: string, cancel: () => void) => {
+  cancelPendingOlderMessages(taskId);
+  pendingOlderMessagesCancelMap.set(taskId, cancel);
+};
+
+export const cancelPendingOlderMessages = (taskId: string) => {
+  const cancel = pendingOlderMessagesCancelMap.get(taskId);
+  pendingOlderMessagesCancelMap.delete(taskId);
+  cancel?.();
+};
 
 interface TaskStore {
   taskStateMap: Map<string, TaskState>;
@@ -74,10 +87,21 @@ export const useTaskStore = createWithEqualityFn<TaskStore>()(
           const newMap = new Map(state.taskStateMap);
           const current = newMap.get(taskId) || EMPTY_TASK_STATE;
           newMap.set(taskId, { ...current, ...updates });
+          if (updates.loaded) {
+            everLoadedTaskIds.add(taskId);
+          }
           return { taskStateMap: newMap };
         }),
 
       setMessages: (taskId, updateMessages) => {
+        const state = get().taskStateMap.get(taskId);
+        // Tasks that have never been opened don't need message buffering: their full history
+        // is persisted in context.json and loaded fresh on activation. Buffering there only
+        // accumulates duplicates of the snapshot and wastes memory for background runs.
+        if (!everLoadedTaskIds.has(taskId) && !state?.loading) {
+          return;
+        }
+
         const pendingMessages = taskPendingMessages.get(taskId);
         taskPendingMessages.set(taskId, updateMessages(pendingMessages || get().taskMessagesMap.get(taskId) || []));
 
@@ -142,7 +166,8 @@ export const useTaskStore = createWithEqualityFn<TaskStore>()(
           return { taskStateMap: newMap };
         }),
 
-      clearSession: (taskId) =>
+      clearSession: (taskId) => {
+        cancelPendingOlderMessages(taskId);
         set((state) => {
           const newStateMap = new Map(state.taskStateMap);
           const current = newStateMap.get(taskId) || EMPTY_TASK_STATE;
@@ -153,9 +178,11 @@ export const useTaskStore = createWithEqualityFn<TaskStore>()(
             tokensInfo: null,
           });
           return { taskStateMap: newStateMap };
-        }),
+        });
+      },
 
-      unloadTask: (taskId) =>
+      unloadTask: (taskId) => {
+        cancelPendingOlderMessages(taskId);
         set((state) => {
           const newStateMap = new Map(state.taskStateMap);
           const newMessagesMap = new Map(state.taskMessagesMap);
@@ -164,9 +191,13 @@ export const useTaskStore = createWithEqualityFn<TaskStore>()(
           taskPendingMessages.delete(taskId);
           lastActiveAtThrottleMap.delete(taskId);
           return { taskStateMap: newStateMap, taskMessagesMap: newMessagesMap };
-        }),
+        });
+      },
 
-      unloadTasks: (taskIds) =>
+      unloadTasks: (taskIds) => {
+        for (const taskId of taskIds) {
+          cancelPendingOlderMessages(taskId);
+        }
         set((state) => {
           const newStateMap = new Map(state.taskStateMap);
           const newMessagesMap = new Map(state.taskMessagesMap);
@@ -177,7 +208,8 @@ export const useTaskStore = createWithEqualityFn<TaskStore>()(
             lastActiveAtThrottleMap.delete(taskId);
           }
           return { taskStateMap: newStateMap, taskMessagesMap: newMessagesMap };
-        }),
+        });
+      },
     }),
     DEVTOOLS_OPTIONS,
   ),

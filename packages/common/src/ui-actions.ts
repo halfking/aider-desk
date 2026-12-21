@@ -18,8 +18,6 @@ export const UI_ACTIONS = [
   // Project
   { id: 'project.close', labelKey: 'settings.hotkeys.closeProject' },
   { id: 'project.new', labelKey: 'settings.hotkeys.newProject' },
-  { id: 'project.cycleNext', labelKey: 'settings.hotkeys.cycleNextProject' },
-  { id: 'project.cyclePrev', labelKey: 'settings.hotkeys.cyclePrevProject' },
 
   // View
   { id: 'view.settings', labelKey: 'settings.hotkeys.settings' },
@@ -28,6 +26,15 @@ export const UI_ACTIONS = [
   { id: 'view.showLogs', labelKey: 'uiActions.showLogs' },
   { id: 'task.showArchived', labelKey: 'uiActions.showArchivedTasks' },
   { id: 'task.hideArchived', labelKey: 'uiActions.hideArchivedTasks' },
+
+  // Message display
+  { id: 'view.messageViewMode.full', labelKey: 'uiActions.messageViewModeFull' },
+  { id: 'view.messageViewMode.compact', labelKey: 'uiActions.messageViewModeCompact' },
+  { id: 'view.messageViewMode.zen', labelKey: 'uiActions.messageViewModeZen' },
+  { id: 'view.messageStyle.full', labelKey: 'uiActions.messageStyleFull' },
+  { id: 'view.messageStyle.clean', labelKey: 'uiActions.messageStyleClean' },
+  { id: 'view.messageViewMode.cycle', labelKey: 'uiActions.cycleMessageViewMode' },
+  { id: 'view.messageStyle.toggle', labelKey: 'uiActions.toggleMessageStyle' },
 
   // Task
   { id: 'task.new', labelKey: 'uiActions.createNewTask' },
@@ -46,6 +53,8 @@ export const UI_ACTIONS = [
   { id: 'task.restartConnector', labelKey: 'uiActions.restartConnector' },
   { id: 'task.togglePin', labelKey: 'uiActions.togglePin' },
   { id: 'task.moveToTop', labelKey: 'uiActions.moveToTop' },
+  { id: 'task.cycleNext', labelKey: 'settings.hotkeys.cycleNextTask' },
+  { id: 'task.cyclePrev', labelKey: 'settings.hotkeys.cyclePrevTask' },
 
   // Task: selectors
   { id: 'task.modelSelector', labelKey: 'uiActions.openModelSelector' },

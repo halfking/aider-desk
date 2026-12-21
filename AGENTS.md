@@ -8,6 +8,9 @@ This file provides guidance to AiderDesk when working with code in this reposito
 - `npm run dev` - Run in development mode with hot reload
 - `npm run dev:no-hmr` - Run in development mode without hot module replacement
 
+### Validation
+- `npm run validate` - Run everything in parallel: lint, type checks, all tests and locale validation. Recommended before finishing a change.
+
 ### Type Checking
 - `npm run typecheck` - Run all TypeScript type checks
 - `npm run typecheck:node` - Type check main process files (tsconfig.node.json)
@@ -64,7 +67,7 @@ AiderDesk is an Electron-based desktop application that provides a GUI wrapper f
 - React-based UI components and pages
 - Project views, chat interface, settings management
 - Context file management and diff viewing
-- Internationalization (i18n) with English/Chinese/Russian/Korean support
+- Internationalization (i18n) with multiple languages (see `packages/common/src/locales/`)
 
 **src/preload/** - Electron preload scripts
 - Secure bridge between main and renderer processes
@@ -112,7 +115,7 @@ AiderDesk is an Electron-based desktop application that provides a GUI wrapper f
 - **AI Integration**: Vercel AI SDK, multiple LLM providers (OpenAI, Anthropic, Gemini, etc.)
 - **Build Tools**: electron-vite, esbuild, TypeScript project references
 - **Testing**: Vitest with React Testing Library, ESLint for linting, Prettier for formatting
-- **Internationalization**: i18next with English, Chinese, Russian, and Korean support
+- **Internationalization**: i18next with multiple language support (see `packages/common/src/locales/`)
 
 ## Testing Framework
 

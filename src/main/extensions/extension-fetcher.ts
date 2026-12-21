@@ -5,6 +5,8 @@ import * as ts from 'typescript';
 import { AvailableExtension } from '@common/types';
 import { ExtensionMetadata } from '@common/extensions';
 
+import { parseStaticMetadata } from './static-metadata';
+
 import logger from '@/logger';
 import { execWithShellPath } from '@/utils/shell';
 import { EXTENSIONS_REPOS_CACHE_DIR } from '@/constants';
@@ -16,30 +18,27 @@ interface CacheEntry {
 
 const CACHE_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
 
-const FRAMEWORK_ENUM_VALUES: Record<string, unknown> = {
-  'OS.Windows': 'windows',
-  'OS.Linux': 'linux',
-  'OS.MacOS': 'macos',
-};
-
 export class ExtensionFetcher {
   private static readonly GITHUB_OWNER = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/;
   private static readonly GITHUB_REPO = /^[A-Za-z0-9_.-]{1,100}$/;
 
   private cache = new Map<string, CacheEntry>();
-  private getAvailableExtensionsPromise: Promise<AvailableExtension[]> | null = null;
+  private getAvailableExtensionsPromises = new Map<string, Promise<AvailableExtension[]>>();
 
   async getAvailableExtensions(repositories: string[], forceRefresh = false): Promise<AvailableExtension[]> {
-    if (!forceRefresh && this.getAvailableExtensionsPromise) {
-      return await this.getAvailableExtensionsPromise;
+    const key = [...repositories].sort().join('\n');
+    const cached = this.getAvailableExtensionsPromises.get(key);
+    if (!forceRefresh && cached) {
+      return await cached;
     }
 
-    this.getAvailableExtensionsPromise = this.getAvailableExtensionsInternal(repositories, forceRefresh);
+    const promise = this.getAvailableExtensionsInternal(repositories, forceRefresh);
+    this.getAvailableExtensionsPromises.set(key, promise);
 
     try {
-      return await this.getAvailableExtensionsPromise;
+      return await promise;
     } catch (error) {
-      this.getAvailableExtensionsPromise = null;
+      this.getAvailableExtensionsPromises.delete(key);
       throw error;
     }
   }
@@ -131,8 +130,19 @@ export class ExtensionFetcher {
 
     await this.ensureReposCacheDir();
 
-    logger.info(`[ExtensionFetcher] Cloning repository to ${repoDir}`);
-    await execWithShellPath(['git', 'clone', cloneUrl, repoDir], { cwd: EXTENSIONS_REPOS_CACHE_DIR });
+    const subPath = this.getExtensionSubPath(repoUrl);
+    if (subPath) {
+      // Only the extension subdirectory is needed - a sparse shallow clone avoids
+      // downloading the full repository history and tree (200MB+ for the official repo).
+      logger.info(`[ExtensionFetcher] Cloning repository (shallow, sparse) to ${repoDir}`);
+      await execWithShellPath(['git', 'clone', '--depth', '1', '--filter=blob:none', '--sparse', cloneUrl, repoDir], {
+        cwd: EXTENSIONS_REPOS_CACHE_DIR,
+      });
+      await execWithShellPath(['git', '-C', repoDir, 'sparse-checkout', 'set', subPath], { cwd: EXTENSIONS_REPOS_CACHE_DIR });
+    } else {
+      logger.info(`[ExtensionFetcher] Cloning repository (shallow) to ${repoDir}`);
+      await execWithShellPath(['git', 'clone', '--depth', '1', cloneUrl, repoDir], { cwd: EXTENSIONS_REPOS_CACHE_DIR });
+    }
 
     return repoDir;
   }
@@ -379,133 +389,7 @@ export class ExtensionFetcher {
 
   private async getStaticMetadata(filePath: string): Promise<ExtensionMetadata | null> {
     const fileContent = await fs.readFile(filePath, 'utf-8');
-    const sourceFile = ts.createSourceFile(filePath, fileContent, ts.ScriptTarget.ESNext, true);
-
-    let metadata: ExtensionMetadata | null = null;
-    const enumValues = this.collectEnumValues(sourceFile);
-
-    const visitor = (node: ts.Node) => {
-      if (
-        ts.isPropertyDeclaration(node) &&
-        node.modifiers?.some((m) => m.kind === ts.SyntaxKind.StaticKeyword) &&
-        ts.isIdentifier(node.name) &&
-        node.name.text === 'metadata'
-      ) {
-        if (node.initializer) {
-          let objectLiteral: ts.ObjectLiteralExpression | null = null;
-
-          if (ts.isObjectLiteralExpression(node.initializer)) {
-            objectLiteral = node.initializer;
-          } else if (ts.isIdentifier(node.initializer)) {
-            const variableName = node.initializer.text;
-            objectLiteral = this.findVariableDeclaration(sourceFile, variableName);
-          }
-
-          if (objectLiteral) {
-            const parsed = this.parseObjectLiteral(objectLiteral, enumValues);
-            if (parsed && typeof parsed.name === 'string' && typeof parsed.version === 'string') {
-              metadata = parsed as unknown as ExtensionMetadata;
-            }
-          }
-        }
-      }
-      ts.forEachChild(node, visitor);
-    };
-
-    visitor(sourceFile);
-    return metadata;
-  }
-
-  private findVariableDeclaration(sourceFile: ts.SourceFile, variableName: string): ts.ObjectLiteralExpression | null {
-    let objectLiteral: ts.ObjectLiteralExpression | null = null;
-
-    const visitor = (node: ts.Node) => {
-      if (
-        ts.isVariableDeclaration(node) &&
-        ts.isIdentifier(node.name) &&
-        node.name.text === variableName &&
-        node.initializer &&
-        ts.isObjectLiteralExpression(node.initializer)
-      ) {
-        objectLiteral = node.initializer;
-      }
-      ts.forEachChild(node, visitor);
-    };
-
-    visitor(sourceFile);
-    return objectLiteral;
-  }
-
-  private collectEnumValues(sourceFile: ts.SourceFile): Record<string, unknown> {
-    const values: Record<string, unknown> = { ...FRAMEWORK_ENUM_VALUES };
-
-    const visitor = (node: ts.Node) => {
-      if (ts.isEnumDeclaration(node) && node.name) {
-        const enumName = node.name.text;
-        let autoValue = 0;
-        for (const member of node.members) {
-          const memberName = ts.isIdentifier(member.name) || ts.isStringLiteral(member.name) ? member.name.text : member.name.getText();
-          const key = `${enumName}.${memberName}`;
-          if (member.initializer) {
-            const parsed = this.parsePropertyValue(member.initializer, values);
-            values[key] = parsed;
-            if (typeof parsed === 'number') {
-              autoValue = parsed + 1;
-            }
-          } else {
-            values[key] = autoValue;
-            autoValue++;
-          }
-        }
-      }
-      ts.forEachChild(node, visitor);
-    };
-
-    visitor(sourceFile);
-    return values;
-  }
-
-  private parseObjectLiteral(node: ts.ObjectLiteralExpression, enumValues: Record<string, unknown>): Record<string, unknown> {
-    const result: Record<string, unknown> = {};
-
-    for (const property of node.properties) {
-      if (ts.isPropertyAssignment(property)) {
-        const name = ts.isIdentifier(property.name) ? property.name.text : ts.isStringLiteral(property.name) ? property.name.text : null;
-
-        if (name) {
-          result[name] = this.parsePropertyValue(property.initializer, enumValues);
-        }
-      }
-    }
-
-    return result;
-  }
-
-  private parsePropertyValue(node: ts.Node, enumValues: Record<string, unknown>): unknown {
-    if (ts.isStringLiteral(node)) {
-      return node.text;
-    } else if (ts.isNumericLiteral(node)) {
-      return Number(node.text);
-    } else if (node.kind === ts.SyntaxKind.TrueKeyword) {
-      return true;
-    } else if (node.kind === ts.SyntaxKind.FalseKeyword) {
-      return false;
-    } else if (node.kind === ts.SyntaxKind.NullKeyword) {
-      return null;
-    } else if (ts.isPropertyAccessExpression(node)) {
-      const exprText = ts.isIdentifier(node.expression) ? node.expression.text : node.expression.getText();
-      const key = `${exprText}.${node.name.text}`;
-      if (key in enumValues) {
-        return enumValues[key];
-      }
-      return undefined;
-    } else if (ts.isArrayLiteralExpression(node)) {
-      return node.elements.map((elem) => this.parsePropertyValue(elem, enumValues));
-    } else if (ts.isObjectLiteralExpression(node)) {
-      return this.parseObjectLiteral(node, enumValues);
-    }
-
-    return undefined;
+    return parseStaticMetadata(ts, filePath, fileContent) as ExtensionMetadata | null;
   }
 
   private convertToGitHubRawUrl(webUrl: string): string | null {

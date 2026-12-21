@@ -22,6 +22,7 @@ import { McpServersProvider } from '@/contexts/McpServersContext';
 import { ModalOverlayUrlViewer } from '@/components/common/ModalOverlayUrlViewer';
 import { InputPromptDialog } from '@/components/common/InputPromptDialog';
 import { UpdatedFilesDiff } from '@/pages/UpdatedFilesDiff';
+import { FileEditor } from '@/pages/FileEditor';
 import { ExtensionsProvider } from '@/contexts/ExtensionsContext';
 import { DiffsWorkerPoolProvider } from '@/contexts/DiffsWorkerPoolContext';
 import { useSettingsStore } from '@/stores/settingsStore';
@@ -29,6 +30,7 @@ import { ReadonlyApp } from '@/pages/ReadonlyApp';
 import { loadBrowserBootstrap } from '@/api/readonly-browser-api';
 import { CommandPalette } from '@/components/common/CommandPalette';
 import { useCommandPaletteHotkeys } from '@/hooks/useCommandPaletteHotkeys';
+import { useMessageDisplayActions } from '@/hooks/useMessageDisplayActions';
 import { usePaletteCommands } from '@/hooks/usePaletteCommands';
 import { finishStartup } from '@/utils/startup';
 
@@ -132,6 +134,7 @@ const AnimatedRoutes = () => {
               <Route path={ROUTES.Home} element={<Home />} />
               <Route path={ROUTES.Logs} element={<Logs />} />
               <Route path={ROUTES.Diff} element={<UpdatedFilesDiff />} />
+              <Route path={ROUTES.FileEditor} element={<FileEditor />} />
               <Route path="/" element={settings.onboardingFinished ? <Navigate to={ROUTES.Home} replace /> : <Navigate to={ROUTES.Onboarding} replace />} />
             </Routes>
           )}
@@ -141,14 +144,19 @@ const AnimatedRoutes = () => {
   );
 };
 
-const AppContent = () => {
+const PaletteActionHandlers = () => {
   useCommandPaletteHotkeys();
   usePaletteCommands();
+  useMessageDisplayActions();
+  return null;
+};
 
+const AppContent = () => {
   return (
     <Router useTransitions={false}>
       <TooltipProvider>
         <ApiProvider>
+          <PaletteActionHandlers />
           <IconContext.Provider value={ICON_CONTEXT_DEFAULT_VALUE}>
             <ModelProviderProvider>
               <SettingsInitializer />

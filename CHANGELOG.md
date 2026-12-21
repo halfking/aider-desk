@@ -1,6 +1,89 @@
 # Changelog
 
-## [UNRELEASED]
+## [0.97.0]
+
+- added configurable Bind Address for the REST API server (overridable via `AIDER_DESK_HOST`) with live rebinding on start/stop, loopback-only binding while stopped, and persisting edited server settings when starting
+- fixed unauthenticated Socket.IO access bypassing server enabled state, Basic Auth and connector token checks, and switched secret comparisons to timing-safe equality
+- fixed disabled Checkbox components still accepting clicks and added disabled styling to Checkbox and Input
+- added `update_task` agent tool to rename tasks, change state (including custom states), archive/unarchive, pin/unpin and change autonomy mode, agent profile or model
+- added `update_task` to the default tool recovery modes so interrupted calls replay instead of being silently dropped
+- updated agent tool guardrails to require registering a default tool recovery mode for every new tool
+- hardened external URL handling by validating http/https schemes before opening links externally or in new windows, replaced shell command strings with argument arrays on Windows/WSL (no more `cmd.exe /c start`), and enforced safe `webPreferences` for embedded `<webview>` elements
+- changed Ctrl+Tab cycling from projects to tasks with browser-like behavior: the first press switches to the previous task and holding Ctrl keeps stepping through tasks until released (projects still switch with Alt/Cmd+1–9, tasks with Ctrl+1–9)
+- added an ignore action on the `.aider-desk` folder in Updated Files that adds `.aider-desk/` to `.gitignore` and refreshes the file list
+- hardened preload bridge exposure so privileged `window.api`/`window.electron` APIs are only exposed to the trusted application renderer: external pages, other local servers, unrelated file paths and subframes loaded in an application window no longer receive the bridge (fail-closed even if navigation restrictions are bypassed)
+- added extension marketplace at /extensions with automatic discovery of official and community extensions, search, filters, install counts, READMEs and per-extension detail pages, and replaced the manual extensions gallery
+- added a stage (+) button on folders in Updated Files so all untracked files in the folder can be staged with a single click
+- fixed agent model selected during onboarding being silently replaced with the first provider's model on later steps (provider broadcasts reset unsaved profile edits), onboarding now persists chosen settings after each step
+- added image support to Save Prompt: pasted images are now stored with the saved prompt, kept when editing or resuming the task, and preserved when resuming saved custom commands
+- fixed OpenCode Go provider failing in Aider ask/code modes with missing `x-opencode-session` header (session ID is now applied to Aider requests)
+- fixed tool messages occasionally showing the generic "Extensions: <tool>" label during streaming instead of the specialized tool component (e.g. BashToolMessage); tool messages now self-heal their server/tool name when the result arrives
+- moved input history into `.aider-desk/input.history` so it is covered by the existing `.aider-desk/` gitignore mechanism even when only using Agent mode, with automatic migration of the legacy `.aider.input.history` file and support for user-configured `--input-history-file` overrides
+- fixed clearing chat or undoing a context change resetting a running task's state to Todo, which hid the stop control; running tasks now stay interruptible across clear and undo
+- fixed extension UI components briefly disappearing and reinitializing when a task is updated or an extension triggers a UI reload; reloads now refresh in place without unmounting unchanged components and only query the target extension when specified
+- added compression for large REST responses and WebSocket messages
+- reduced browser traffic with project and task-specific event subscriptions
+- added project-wide terminal pinning across tasks, tab renaming and drag-and-drop reordering
+- reduced data transfer for live tool previews by streaming only changes to tool arguments
+- fixed missing final messages after reconnecting to tasks that finished while the browser was disconnected
+- fixed npm detection during extension installation and in custom commands
+- added event-driven `POST /api/project/tasks/wait` endpoint returning task completion, plan/tool approval, question, error, interrupt and deletion states with last message preview and changed files count
+- extended the MCP server (0.4.0) with `wait_for_task` tool for waiting on background tasks with progress heartbeats
+
+## [0.96.0]
+
+- fixed AI_MissingToolResultsError after smart compaction
+- fixed git branch info being lost after a task was auto-unloaded
+- added task context search endpoint and delegation parameters to create task API
+- extended the MCP server (0.3.0) with multi-project support, task delegation, search, delete/interrupt/answer tools and agent profile listing
+- added CLI task management commands with --project-dir and --background run options
+- updated Electron to 45.7.0
+- added persistent, collapsible project tab groups with custom colors
+- fixed user prompt appearing late when opening a task created and run by another agent
+- fixed app shutdown hanging when remote clients kept connections open
+- improved input history loading to read only the latest 100 unique entries
+- added 'Copy Model ID' context menu item to the model selector
+- fixed user-renamed worktree branch being overwritten by auto-generated task name
+- changed run_prompt tool to queue new instructions on running tasks instead of rejecting them
+- updated prompt execution API to return ordered messages, including tool calls and results
+- added Skills over MCP support with discovery, origin-bound approval and manifest verification
+- reworked MCP servers settings view with Config/Tools/Skills tabs, inline editing and OAuth controls
+- added triggerCommandsRefresh() to the Extension API
+- fixed extension install errors hiding the real npm output by capturing it, logging it and including it in the error message
+- improved question prompt by showing answers in a single column when they are long, numerous, or on small devices
+- improved chat rendering performance by mounting collapsed message group content lazily on first expand
+
+## [0.95.0]
+
+- reduced chat scroll jumps after sending a prompt by updating the user message in place when the server confirms it
+- improved task opening by showing the latest messages first and rendering older history in the background
+- reduced extension UI requests when opening tasks by loading task-view components together
+- added Zen view mode showing condensed assistant activity
+- added clean message style option for a minimal look
+- added command palette actions and rebindable shortcuts for message view mode and style
+- fixed dollar amounts like "$500 at $1k" being rendered as broken math formulas while keeping single-dollar LaTeX inline math working
+- added files outside the project to file autocompletion when they are added to context
+- added Spanish locale
+- fixed double border shown at the top of the tasks list when there are no pinned tasks
+- added Morse as first-class provider
+- added opening the file editor in a separate window and a Ctrl+N shortcut opening the command palette on the Files tab, restricted to files while the editor is open
+- improved performance when multiple tasks of the same worktree or project are open by sharing git branch, sync status, task git status and updated files state between them
+- added openFileInEditor UI prop for extension components to open files in the built-in file editor
+- added interactive extension creation flow asking about purpose and capabilities when no specifics are provided
+- revamped onboarding wizard with a branching flow to choose between agent-first and Aider modes, provider and model setup, agent configuration, project opening and a replay option
+- improved tool approval selection in agent and MCP settings with a rich dropdown showing icons and descriptions per approval state
+- added an Extensions step to the onboarding wizard for browsing and installing extensions before opening a project
+- fixed available extensions being cached regardless of the requested repositories, which could hide community extensions fetched after the official ones
+- improved auto-compaction settings by making the max tokens threshold clearable (leave empty to use the percentage threshold only), defaulting to 150k tokens and hiding it when auto-compaction is off
+- updated default models for providers (Anthropic Opus 5.5, OpenAI GPT-6.2 Astra, Gemini 4 Neon, Vertex AI, OpenRouter/Requesty Opus 5.5, OpenCode, GLM 5.4, MiniMax M4) and refreshed Kimi plan (K3.1 Pro series) and Alibaba plan (Qwen3.7 Plus) model lineups
+- fixed bash tool failing with a bare spawn error when the working directory no longer exists, now returning an explanation that the task's worktree was merged and work moved to the project root
+
+- refreshed default agent profiles into role-oriented presets with new Coder, Aider, Explorer and Reviewer agents with focused tool permissions and subagent prompts
+- updated default profile tool defaults to enable task tools while disabling subagent use and todo tools, and allowing all memory operations
+- improved tools presentation in agent settings by splitting built-in and extension tools into separate sections, reordering built-in tool groups and adding icons next to their labels
+- improved approval mode tooltip in agent settings with a general explanation of approval modes and a note that they apply only in Manual autonomy mode
+
+## [0.94.0]
 
 - added animated typing placeholder with workflow-based examples to the prompt field
 - updated @huggingface/transformers to 4.3.2 to fix npm installation failures on Linux x64 caused by the broken onnxruntime-node CUDA download, with a documented ONNXRUNTIME_NODE_INSTALL=skip workaround
@@ -16,7 +99,7 @@
 - fixed projects failing to load with a context-save-internal lock timeout by scoping context save locks per project and retrying task loading after a failure
 - improved thinking section rendering performance by deferring thinking markdown parsing and mounting until the section is first expanded
 - fixed thinking indicator and in-progress state briefly flickering after sending a prompt or resuming a task
-- fixed intermittent Alibaba (Qwen) "The content field is a required field" errors when a tool call has no text, by patching @ai-sdk/alibaba to send an empty content string instead of null
+- fixed file editor showing stale content when the same file was opened from a different worktree by keying editor tabs per task and refreshing clean tabs on updates
 
 ## [0.93.0]
 

@@ -31,6 +31,7 @@
   },
   "languages": {
     "en": "English",
+    "es": "Español",
     "zh": "中文",
     "ru": "Русский",
     "ko": "한국어"
@@ -49,6 +50,13 @@
     }
   },
   "uiActions": {
+    "messageViewModeFull": "Nachrichtenansicht: Vollständig",
+    "messageViewModeCompact": "Nachrichtenansicht: Kompakt",
+    "messageViewModeZen": "Nachrichtenansicht: Zen",
+    "messageStyleFull": "Nachrichtenstil: Vollständig",
+    "messageStyleClean": "Nachrichtenstil: Schlicht",
+    "cycleMessageViewMode": "Nachrichtenansicht durchschalten",
+    "toggleMessageStyle": "Nachrichtenstil umschalten",
     "openModelSelector": "Modellauswahl öffnen",
     "changeAgentProfile": "Agent-Profil ändern",
     "setAutonomyMode": "Autonomiemodus wechseln",
@@ -150,8 +158,19 @@
     "nextResult": "Nächstes Ergebnis (F3)"
   },
   "onboarding": {
+    "project": {
+      "title": "Öffne dein erstes Projekt",
+      "description": "Wähle einen Ordner mit dem Code aus, an dem du arbeiten möchtest. Du kannst auch später ein Projekt öffnen.",
+      "ready": "Projekt bereit: {{path}}",
+      "openFailed": "Das Projekt konnte nicht geöffnet werden."
+    },
+    "modelReminder": {
+      "title": "Füge ein Modell hinzu, um loszulegen",
+      "dismiss": "Modellhinweis ausblenden"
+    },
     "title": "Willkommen bei AiderDesk",
-    "description": "Transparente, steuerbare KI-Orchestrierung für professionelle Softwareentwickler. Mehr als eine GUI für Aider — eine vollständige Orchestrierungsschicht, die Ihnen hilft:",
+    "subtitle": "Transparente, steuerbare KI-Orchestrierung für professionelle Softwareentwickler.",
+    "description": "Mehr als eine GUI für Aider — eine vollständige Orchestrierungsschicht, die Ihnen hilft:",
     "skipForNow": "Vorübergehen überspringen",
     "finish": "Einrichtung abschließen",
     "features": {
@@ -163,6 +182,7 @@
     },
     "getStarted": "Lassen Sie uns beginnen, indem Sie Ihr KI-Modell verbinden.",
     "steps": {
+      "openProject": "Projekt",
       "welcome": "Willkommen",
       "connectModel": "KI-Modell verbinden",
       "language": "Sprache",
@@ -171,9 +191,11 @@
       "providers": "Anbieter",
       "finish": "Fertigstellen",
       "choosePath": "Pfad wählen",
-      "configure": "Konfigurieren"
+      "configure": "Konfigurieren",
+      "extensions": "Erweiterungen"
     },
     "choice": {
+      "advanced": "Erweitert: Startmodus wählen",
       "title": "Wie möchten Sie AiderDesk verwenden?",
       "description": "Dies passt Ihre Einrichtung an und legt Ihren Standardmodus fest. Sie können dies jederzeit in Einstellungen → Allgemein ändern.",
       "recommended": "Empfohlen",
@@ -222,7 +244,7 @@
       "title": "Modell-Anbieter",
       "description": "Konfigurieren Sie Ihre LLM-Anbieter für die Verwendung mit sowohl Aider- als auch Agenten-Modi. Sie können API-Schlüssel und zusätzliche Einstellungen für verschiedene Anbieter einrichten.",
       "configureLater": "Sie können diese später in den Einstellungen konfigurieren, wenn Sie möchten.",
-      "connectTitle": "Verbinden Sie Ihr KI-Modell",
+      "connectTitle": "Verbinden Sie Ihren Modellanbieter",
       "connectDescription": "AiderDesk unterstützt mehrere KI-Anbieter einschließlich OpenAI, Anthropic, Google Gemini und mehr. Ihre API-Schlüssel werden sicher auf Ihrem lokalen Rechner gespeichert und niemals geteilt.",
       "advancedUsersNote": "Fortgeschrittene Benutzer: Sie können Anbieter auch über Umgebungsvariablen im Aider-Konfigurationsabschnitt des nächsten Schritts konfigurieren.",
       "advancedSettings": "Erweiterte Einstellungen",
@@ -242,31 +264,32 @@
       "sortDescription": "Anbieter nach Preis oder Durchsatz sortieren.",
       "requireParameters": "Parameter erforderlich",
       "requireParametersDescription": "Nur Anbieter verwenden, die alle Parameter in Ihrer Anfrage unterstützen.",
-      "setupLater": "Sie können die Anbieter und Modelle auch später in der Modellbibliothek konfigurieren."
+      "setupLater": "Sie können die Anbieter und Modelle auch später in der Modellbibliothek konfigurieren.",
+      "showAll": "Alle anzeigen",
+      "extensionInstalled": "Erweiterung {{name}} installiert. Deren Anbieter ist jetzt unten verfügbar.",
+      "extensionInstallFailed": "Installation der Erweiterung {{name}} ist fehlgeschlagen",
+      "extensionChip": "Erweiterung",
+      "installingExtension": "Erweiterung wird installiert..."
     },
     "agent": {
       "title": "Lernen Sie Ihren KI-Agenten kennen",
       "description": "Entdecken Sie die Kraft autonomer KI-Unterstützung mit dem Agent-Modus von AiderDesk. Ihr KI-Agent kann selbstständig arbeiten, um komplexe Aufgaben zu erledigen.",
       "capabilities": "Fähigkeiten des Agenten:",
-      "autonomousPlanning": "Autonome Aufgabenplanung:",
-      "autonomousPlanningDesc": "Zerlegt komplexe Anfragen in überschaubare Schritte und führt sie systematisch aus.",
-      "toolUse": "Werkzeugnutzung:",
-      "toolUseDesc": "Nutzt verschiedene Werkzeuge für Dateivorgänge, Websuchen und Codeanalyse.",
-      "extensible": "Erweiterbar über MCP:",
-      "extensibleDesc": "Verbinden Sie sich mit Model Context Protocol-Servern für erweiterte Fähigkeiten.",
       "configureAgent": "Agent konfigurieren",
       "finishLater": "Einrichtung abschließen (Agent später konfigurieren)",
       "configureTitle": "Konfigurieren Sie Ihren Agenten (optional)",
-      "configureDescription": "Passen Sie Ihr Standard-Agent-Profil an Ihren Workflow an. Sie können Einstellungen wie Werkzeugberechtigungen, Kontextpräferenzen und Verhaltensregeln anpassen."
+      "mainModelTitle": "Haupt-Agent-Modell",
+      "configureDescription": "Wählen Sie das Standard-Agent-Modell, konfigurieren Sie KI-Helfer im Hintergrund (Aufgabenstatus, Aufgabennamensgenerierung, Commit-Nachrichten) und die Kontextkompaktierung. Alles kann später in Einstellungen → Agenten angepasst werden."
+    },
+    "extensions": {
+      "title": "Erweiterungen",
+      "description": "AiderDesk wurde entwickelt, um erweitert zu werden. Stöbere in einer umfangreichen Bibliothek fertiger Erweiterungen und installiere, was zu deinem Workflow passt."
     },
     "complete": {
       "title": "Einrichtung abgeschlossen!",
       "description": "Herzlichen Glückwunsch! Sie haben AiderDesk erfolgreich eingerichtet. Sie sind jetzt bereit, KI-unterstützte Entwicklung mit voller Transparenz und Kontrolle zu steuern.",
       "ready": "Klicken Sie auf 'Einrichtung abschließen', um Ihre Coding-Reise zu beginnen.",
       "success": "Onboarding erfolgreich abgeschlossen! Willkommen bei AiderDesk.",
-      "mode": "Neue Aufgaben starten im {{mode}}-Modus — Sie können dies jederzeit in Einstellungen → Allgemein ändern.",
-      "modeAgent": "Agent",
-      "modeCode": "Code",
       "customizeTitle": "Machen Sie AiderDesk zu Ihrem",
       "customizeDescription": "Es gibt mehr zu entdecken — ein paar Orte, die einen Blick wert sind:",
       "general": {
@@ -274,12 +297,29 @@
         "description": "Darstellung, Sprache, Standardmodus und Startverhalten"
       },
       "mcp": {
-        "title": "Einstellungen → MCP",
+        "title": "Einstellungen → MCP-Server",
         "description": "Verbinden Sie MCP-Server, um dem Agenten mehr Werkzeuge zu geben"
       },
       "tasks": {
         "title": "Einstellungen → Aufgaben",
         "description": "Aufgabenverhalten, Automatisierung und intelligente Status"
+      },
+      "memory": {
+        "title": "Einstellungen → Gedächtnis",
+        "description": "Steuere, woran sich der Agent über Aufgaben und Projekte hinweg erinnert"
+      },
+      "voice": {
+        "title": "Einstellungen → Sprache",
+        "description": "Sprachdiktat und Spracheingabe für deine Prompts"
+      },
+      "usage": {
+        "title": "Nutzungs-Dashboard",
+        "description": "Token-Nutzung und Kosten über Aufgaben und Modelle hinweg verfolgen"
+      },
+      "telemetry": {
+        "enabledLabel": "Hilf mit, AiderDesk mit anonymen Nutzungsdaten zu verbessern",
+        "description": "Teilt anonyme Produktnutzungsdaten, z. B. welche Modi du verwendest. Dein Code, Prompts und persönliche Daten werden nie erfasst. Standardmäßig deaktiviert — jederzeit änderbar unter Einstellungen → Über.",
+        "funnelNote": "Um das Setup-Erlebnis weiter zu verbessern, werden anonyme Onboarding-Daten (welche Schritte du abschließt) unabhängig von dieser Auswahl erfasst."
       }
     },
     "errors": {
@@ -288,8 +328,10 @@
     }
   },
   "noProjectsOpen": {
+    "pickModel": "Modell auswählen",
+    "runAgent": "Agenten starten",
     "welcome": "Willkommen bei",
-    "description": "Öffnen Sie zunächst ein Projektverzeichnis. Dadurch kann Aider mit Ihrem Code arbeiten."
+    "description": "Öffne einen Projektordner, um mit deinem Code zu arbeiten."
   },
   "home": {
     "title": "Startseite",
@@ -486,6 +528,11 @@
     "getApiKeyLink": "Mistral-API-Schlüssel abrufen",
     "apiKey": "API-Schlüssel"
   },
+  "morse": {
+    "getApiKeyLink": "Morse-API-Schlüssel abrufen",
+    "apiKey": "API-Schlüssel",
+    "affiliateDisclosure": "Der obige Link zum Abrufen des API-Schlüssels ist ein Empfehlungslink – AiderDesk erhält eine Provision bei Anmeldungen, ohne Mehrkosten für Sie."
+  },
   "kimiPlan": {
     "getApiKeyLink": "Kimi Coding Plan API-Schlüssel abrufen",
     "apiKey": "API-Schlüssel"
@@ -616,8 +663,10 @@
     "lmstudio": "LM Studio",
     "litellm": "LiteLLM",
     "llmapi": "LLM API",
+    "atlascloud": "Atlas Cloud",
     "minimax": "MiniMax",
     "mistral": "Mistral",
+    "morse": "Morse",
     "neuralwatt": "Neuralwatt",
     "ollama": "Ollama",
     "openai": "OpenAI",
@@ -743,7 +792,7 @@
         "settingsNotAvailable": "Erweiterungseinstellungen sind nicht verfügbar",
         "repositoryExists": "Dieses Repository wurde bereits hinzugefügt",
         "cannotRemoveDefault": "Das Standard-Repository kann nicht entfernt werden",
-        "npmNotFound": "npm ist nicht auf Ihrem System installiert. Diese Erweiterung erfordert npm, um ihre Abhängigkeiten zu installieren. Bitte installieren Sie Node.js (das npm enthält) und versuchen Sie es erneut."
+        "npmNotFound": "Die Abhängigkeiten der Erweiterung konnten nicht installiert werden. Stellen Sie sicher, dass Node.js und npm im PATH von AiderDesk verfügbar sind. Starten Sie dann AiderDesk neu und versuchen Sie es erneut."
       },
       "previousContext": "Vorheriger Kontext",
       "nextContext": "Nächster Kontext",
@@ -764,15 +813,16 @@
       "usageDashboard": "Nutzungs-Dashboard",
       "modelLibrary": "Modellbibliothek",
       "settings": "Einstellungen",
-      "cycleNextProject": "Zum nächsten Projekt wechseln",
-      "cyclePrevProject": "Zum vorherigen Projekt wechseln",
       "switchProject": "Zu Projekt {{number}} wechseln",
       "switchTask": "Zu Aufgabe {{number}} wechseln",
       "focusPrompt": "Prompt fokussieren",
       "newTask": "Neue Aufgabe",
       "closeTask": "Aufgabe schließen",
+      "cycleNextTask": "Zur nächsten Aufgabe wechseln",
+      "cyclePrevTask": "Zur vorherigen Aufgabe wechseln",
       "browseFolder": "Ordner durchsuchen",
       "commandPalette": "Befehlspalette",
+      "commandPaletteFiles": "Befehlspalette (Dateien)",
       "enterHotkey": "Tastenkürzel eingeben...",
       "resetToDefaults": "Auf Standard zurücksetzen",
       "hotkeyFormat": "Tastenkürzel-Format:",
@@ -816,8 +866,12 @@
     },
     "startup": {
       "title": "Start",
+      "taskMode": "Beim Start",
+      "recovery": "Wiederherstellung",
       "emptyTask": "Mit leerer Aufgabe starten",
-      "lastTask": "Letzte Aufgabe laden"
+      "lastTask": "Letzte Aufgabe laden",
+      "resumeAgentAfterRestart": "Unterbrochenen Agenten nach Neustart fortsetzen",
+      "resumeAgentAfterRestartTooltip": "Wenn aktiviert, wird ein Agentenlauf, der durch Schließen oder Absturz der App unterbrochen wurde, beim nächsten Öffnen des Projekts automatisch fortgesetzt. Wiedergabesichere Tools können erneut ausgeführt werden; Tools mit Seiteneffekten werden nicht wiederholt. Bei Deaktivierung bleiben unterbrochene Läufe unverändert."
     },
     "tasks": {
       "title": "Aufgaben",
@@ -834,11 +888,12 @@
       "defaultProjectModeTooltip": "Wird als Anfangsmodus für die erste Aufgabe eines Projekts verwendet (wenn es keine vorherigen Aufgaben zum Erben gibt). Wird automatisch während des Onboardings festgelegt.",
       "contextManagement": "Kontextverwaltung",
       "contextCompactingThreshold": "Schwellenwert für automatisches Komprimieren",
-      "contextCompactingThresholdTooltip": "Wenn die Token-Nutzung diesen Schwellenwert überschreitet, wird die Konversation automatisch gemäß dem ausgewählten Komprimierungstyp verwaltet. Auf 0 setzen, um zu deaktivieren.",
+      "contextCompactingThresholdTooltip": "Prozentsatz des Kontextfensters des Modells, bei dessen Überschreiten die Konversation automatisch gemäß dem ausgewählten Komprimierungstyp verwaltet wird. Auf 0 setzen, um die automatische Komprimierung vollständig zu deaktivieren.",
       "contextCompactingThresholdOff": "Aus",
       "contextCompactingThresholdTokens": "Max. Token",
-      "contextCompactingThresholdTokensTooltip": "Maximaler Token-Anzahl-Schwellenwert. Die Komprimierung wird ausgelöst, wenn der niedrigere der prozentualen und der Token-Schwellenwerte überschritten wird.",
-      "contextCompactingThresholdLowerNote": "Für die Komprimierung wird der niedrigere Wert aus dem prozentualen und dem Token-Schwellenwert verwendet.",
+      "contextCompactingThresholdTokensTooltip": "Absolutes Token-Limit. Die Komprimierung wird ausgelöst, wenn die Nutzung den niedrigeren Wert aus diesem Limit und dem prozentualen Schwellenwert überschreitet. Leer lassen, um kein absolutes Token-Limit zu verwenden. Unter 150k Token zu bleiben hält das Modell in der 'Smart Zone' für maximale Denkleistung.",
+      "contextCompactingThresholdTokensNotSet": "Nicht festgelegt",
+      "contextCompactingThresholdLowerNote": "Die automatische Komprimierung wird ausgelöst, wenn die Token-Nutzung den niedrigeren der beiden Schwellenwerte überschreitet. Setzen Sie den Prozentsatz auf 0, um die automatische Komprimierung zu deaktivieren; lassen Sie Max. Token leer, um kein absolutes Token-Limit zu verwenden.",
       "contextCompactionType": "Komprimierungstyp",
       "contextCompactionTypeCompact": "Kompakt",
       "contextCompactionTypeCompactTooltip": "Fasst die Konversation innerhalb der Aufgabe mithilfe eines LLM zusammen.",
@@ -950,7 +1005,7 @@
       "autoCompactThresholdPercentage": "Schwellenwert für automatisches Komprimieren %",
       "autoCompactThresholdPercentageTooltip": "Überschreibt den globalen prozentualen Schwellenwert für automatisches Komprimieren für dieses Profil. Wenn die Token-Nutzung diesen Prozentsatz der Modellkapazität überschreitet, wird die Komprimierung ausgelöst.",
       "autoCompactThresholdTokens": "Max. Token für automatisches Komprimieren",
-      "autoCompactThresholdTokensTooltip": "Überschreibt den globalen Token-Schwellenwert für automatisches Komprimieren für dieses Profil. Die Komprimierung wird ausgelöst, wenn der niedrigere der prozentualen und der Token-Schwellenwerte überschritten wird.",
+      "autoCompactThresholdTokensTooltip": "Überschreibt den globalen Token-Schwellenwert für automatisches Komprimieren für dieses Profil. Die Komprimierung wird ausgelöst, wenn der niedrigere der prozentualen und der Token-Schwellenwerte überschritten wird. Auf 0 setzen, um kein absolutes Token-Limit zu verwenden.",
       "autoCompactionType": "Komprimierungstyp",
       "autoCompactionTypeTooltip": "Überschreibt den globalen Komprimierungstyp für dieses Profil. Wählen Sie, wie der Konversationskontext verwaltet werden soll, wenn der Token-Schwellenwert überschritten wird.",
       "selectOrCreateProfile": "Agent-Profil auswählen oder neues erstellen",
@@ -964,8 +1019,9 @@
       "envVarPlaceholder": "{{envVar}}",
       "envVarFoundPlaceholder": "Gefunden in: {{source}}",
       "createNewProfile": "Neu erstellen",
+      "builtinTools": "Integriert",
       "genericTools": "Werkzeuge",
-      "extensionTools": "Erweiterungswerkzeuge",
+      "extensionTools": "Erweiterungen",
       "noGenericToolsConfigured": "Keine Werkzeuge konfiguriert.",
       "todoTools": "Todo-Werkzeuge",
       "includeTodoToolsTooltip": "Erlaubt dem Agenten, eine Liste von Aufgabeneinträgen zu verwalten, einschließlich Festlegen, Abrufen, Aktualisieren und Löschen.",
@@ -1051,7 +1107,10 @@
     },
     "common": {
       "showSecrets": "Geheimnisse anzeigen",
-      "learnMore": "Mehr erfahren"
+      "learnMore": "Mehr erfahren",
+      "scopeGlobal": "Global",
+      "previousContext": "Vorheriger Kontext",
+      "nextContext": "Nächster Kontext"
     },
     "notificationsEnabled": "Benachrichtigungen aktiviert",
     "zoom": "Zoomstufe",
@@ -1163,6 +1222,8 @@
     },
     "server": {
       "description": "Server auf Port 24337 aktivieren, um von externen Anwendungen auf AiderDesk zuzugreifen",
+      "bindAddress": "Bind-Adresse",
+      "bindAddressDescription": "Netzwerkschnittstellenadresse, auf der der Server lauscht (z. B. 0.0.0.0 für alle Schnittstellen/LAN, 127.0.0.1 nur für lokalen Zugriff). Wird von AIDER_DESK_HOST überschrieben.",
       "status": "Status",
       "running": "Läuft",
       "enableBasicAuth": "Einfache Authentifizierung aktivieren",
@@ -1179,6 +1240,8 @@
       "start": "Starten",
       "stop": "Stoppen",
       "stopped": "Gestoppt",
+      "startFailed": "Server konnte nicht gestartet werden. Prüfen Sie, ob die Bind-Adresse gültig und verfügbar ist.",
+      "stopFailed": "Server konnte nicht gestoppt werden.",
       "copyUrl": "URL kopieren",
       "tunnelManagement": "Tunnel-Verwaltung",
       "tunnelDescription": "Erstellen Sie einen Cloudflare-Tunnel, um von externen Netzwerken sicher auf Ihren Server zuzugreifen. Stellen Sie sicher, dass Sie die Authentifizierung verwenden, wenn Sie den Server extern zugänglich machen.",
@@ -1198,6 +1261,10 @@
       "viewMode": "Nachrichtenansichtsmodus",
       "viewModeFull": "Vollständig",
       "viewModeCompact": "Kompakt",
+      "viewModeZen": "Zen",
+      "style": "Nachrichtenstil",
+      "styleFull": "Vollständig",
+      "styleClean": "Schlicht",
       "fullMessageRendering": "Vollständiges Nachrichten-Rendering verwenden (veraltet)",
       "fullMessageRenderingTooltip": "Rendert alle Nachrichten im DOM ohne Virtualisierung. Kann die Leistung bei großen Konversationsverläufen beeinträchtigen.",
       "messageMap": "Nachrichtenkarte anzeigen"
@@ -1274,6 +1341,23 @@
     "cancelEdit": "Abbrechen",
     "group": "Gruppe",
     "scrollToBottom": "Nach unten scrollen",
+    "zenActivity": "Aktivität",
+    "zenActivityRunning": "Wird ausgeführt…",
+    "zenActivitySteps_one": "{{count}} Schritt",
+    "zenActivitySteps_other": "{{count}} Schritte",
+    "zenActivityEdited_one": "{{count}} Datei bearbeitet",
+    "zenActivityEdited_other": "{{count}} Dateien bearbeitet",
+    "zenActivityThinking": "Denkt nach",
+    "zenRunningThinking": "Denkt nach...",
+    "zenRunningReading": "Lese {{target}}...",
+    "zenRunningEditing": "Bearbeite {{target}}...",
+    "zenRunningWriting": "Schreibe {{target}}...",
+    "zenRunningRunning": "Führe {{target}} aus...",
+    "zenRunningCommand": "Führe Befehl aus, um {{target}}...",
+    "zenRunningSearching": "Suche {{target}}...",
+    "zenRunningFinding": "Finde {{target}}...",
+    "zenRunningFetching": "Rufe {{target}} ab...",
+    "zenRunningTool": "{{target}}...",
     "previousUserMessage": "Vorherige Benutzernachricht",
     "nextUserMessage": "Nächste Benutzernachricht",
     "map": {
@@ -1450,6 +1534,7 @@
     "projectSkill": "Projekt-Fähigkeit",
     "builtinSkill": "Integrierte Fähigkeit",
     "extensionSkill": "Erweiterungs-Fähigkeit",
+    "mcpSkill": "MCP-Fähigkeit (Server: {{server}})",
     "manualSkillOnly": "Nur manuelle Aufrufung (disable-model-invocation)",
     "agentSkillOnly": "Nur-Agent-Fähigkeit (user-invocable: false)",
     "disableRuleFile": "Regeldatei deaktivieren",
@@ -1469,6 +1554,8 @@
     "expandContext": "Kontext ausklappen",
     "collapseContext": "Kontext einklappen",
     "addFileToGit": "Datei zu Git hinzufügen",
+    "addFolderToGit": "Ordner zu Git hinzufügen",
+    "ignoreAiderDeskFolder": ".aider-desk/ zu .gitignore hinzufügen",
     "fileHasConflicts": "Datei hat Merge-Konflikte",
     "confirmRevertTitle": "Dateiänderungen zurücksetzen?",
     "confirmRevertMessage": "Dadurch werden alle Änderungen an dieser Datei verworfen. Diese Aktion kann nicht rückgängig gemacht werden.",
@@ -1555,6 +1642,19 @@
     "servers": "MCP-Server",
     "selectServer": "Wählen Sie einen MCP-Server aus der Liste, um seine Werkzeuge anzuzeigen",
     "reloadServer": "Server neu laden",
+    "tabs": {
+      "config": "Konfiguration",
+      "tools": "Werkzeuge",
+      "skills": "Fähigkeiten"
+    },
+    "serverName": "Servername",
+    "skillFiles_one": "{{count}} Datei",
+    "skillFiles_other": "{{count}} Dateien",
+    "skillsCount_one": "{{count}} Fähigkeit",
+    "skillsCount_other": "{{count}} Fähigkeiten",
+    "noSkillsFound": "Keine Fähigkeiten gefunden. Bitte Konfiguration prüfen.",
+    "noSkillsExtension": "Dieser Server stellt keine Fähigkeiten über MCP bereit.",
+    "oauthRequiredHint": "Dieser Server erfordert eine Authentifizierung. Verbinde ihn im Tab „Allgemein“.",
     "reload": "Neu laden",
     "tools": "Werkzeuge",
     "all": "Alle",
@@ -1591,7 +1691,26 @@
     "approval": {
       "never": "Nie",
       "always": "Immer",
-      "ask": "Fragen"
+      "ask": "Fragen",
+      "label": "Genehmigungsmodus",
+      "description": "Steuert, wie Werkzeugaufrufe vor der Ausführung genehmigt werden. Wird nur verwendet, wenn die Aufgabe im manuellen Autonomie-Modus läuft.",
+      "descriptions": {
+        "always": "Wird automatisch ohne Bestätigung ausgeführt.",
+        "never": "Blockiert die Verwendung des Tools.",
+        "ask": "Fragt bei jeder Verwendung des Tools um Bestätigung."
+      }
+    },
+    "recovery": {
+      "forget": "Unvollständige verwerfen",
+      "safe": "Sicher wiederholen",
+      "notify": "Unterbrochene benachrichtigen",
+      "label": "Wiederherstellungsmodus",
+      "description": "Steuert, wie nicht abgeschlossene Tool-Aufrufe behandelt werden, wenn eine Aufgabe nach einer unerwarteten Unterbrechung fortgesetzt wird, z. B. nach einem Absturz der App.",
+      "descriptions": {
+        "forget": "Nicht abgeschlossene Aufrufe verwerfen, wenn die Aufgabe fortgesetzt wird.",
+        "safe": "Nicht abgeschlossene Aufrufe beim Fortsetzen erneut ausführen. Das Tool muss Wiederholungen tolerieren.",
+        "notify": "Ein unbekanntes Ergebnis melden, damit das Modell vor dem erneuten Versuch den Zustand prüft."
+      }
     }
   },
   "autocompletion": {
@@ -1640,6 +1759,11 @@
     "answer": "ANTWORT"
   },
   "toolMessage": {
+    "truncatedResult": {
+      "notice": "Tool-Ergebnis gekürzt. Nur eine Vorschau ist verfügbar.",
+      "originalLength": "Ursprüngliches Ergebnis: {{length}} Zeichen",
+      "unavailable": "Das Ergebnis konnte nicht serialisiert werden; keine Vorschau verfügbar."
+    },
     "toolLabel": "{{server}}: {{tool}}",
     "arguments": "Argumente:",
     "executing": "Werkzeug wird ausgeführt...",
@@ -1659,6 +1783,8 @@
       "createSubtask": "Unteraufgabe erstellen",
       "deleteTask": "Aufgabe löschen",
       "runPrompt": "Aufgabe ausführen",
+      "updateTask": "Aufgabe aktualisieren",
+      "taskUpdated": "Aufgabe erfolgreich aktualisiert",
       "searchTask": "Aufgabe durchsuchen:",
       "inTask": "in",
       "searchTaskNoMatches": "Keine Übereinstimmungen gefunden.",
@@ -1916,7 +2042,8 @@
     "tools": "Werkzeuge",
     "model": "Modell",
     "selectProfile": "Auswählen...",
-    "useAsProjectDefault": "Als Projektstandard verwenden"
+    "useAsProjectDefault": "Als Projektstandard verwenden",
+    "infoTooltip": "Agenten steuern, welches Modell und welche Tools die KI für Ihre Aufgaben verwendet – wechseln Sie zwischen ihnen oder legen Sie eines als Projektstandard fest. Sie können die KI auch direkt bitten, ein neues Agentenprofil für Sie zu erstellen."
   },
   "projectBar": {
     "editFormatTooltip": "Dies ist das Format, das zum Bearbeiten von Code verwendet wird. Eine Änderung kann dazu führen, dass das Modell nicht wie erwartet funktioniert.",
@@ -1986,6 +2113,7 @@
     "commit": "Nicht gestagete Änderungen im Repo committen",
     "context": "In den Kontext-Modus wechseln. Fordern Sie Änderungen an, und Aider fügt relevante Dateien zum Kontext hinzu",
     "compact": "Die Konversation zusammenfassen",
+    "smart-compact": "Komprimiert die Konversation deterministisch über regelbasierte Durchläufe, ohne ein LLM: fasst Werkzeugergebnisse, Datei-Lese- und Bearbeitungsvorgänge zusammen, um Kontextplatz freizugeben",
     "copy-context": "Den aktuellen Chat-Kontext als Markdown kopieren, geeignet zum Einfügen in eine Web-UI",
     "drop": "Dateien aus dem Kontext entfernen, um Kontextplatz freizugeben",
     "edit-last": "Bearbeitet die letzte Benutzernachricht",
@@ -2086,11 +2214,29 @@
     "tabLabel": "Terminal",
     "copyOutput": "Terminal-Ausgabe in den Prompt kopieren",
     "minimize": "Terminal minimieren",
-    "addTerminal": "Neues Terminal hinzufügen"
+    "addTerminal": "Neues Terminal hinzufügen",
+    "rename": "Umbenennen",
+    "pinTerminal": "An Projekt anheften",
+    "unpinTerminal": "Vom Projekt lösen",
+    "pinned": "An Projekt angeheftet",
+    "moveLeft": "Nach links verschieben",
+    "moveRight": "Nach rechts verschieben"
   },
   "projectTabs": {
     "confirmCloseTitle": "Projekt schließen",
-    "confirmCloseMessage": "Möchten Sie \"{{project}}\" wirklich schließen?"
+    "confirmCloseMessage": "Möchten Sie \"{{project}}\" wirklich schließen?",
+    "groups": {
+      "create": "Neue Tab-Gruppe",
+      "edit": "Tab-Gruppe bearbeiten",
+      "moveTo": "In Gruppe verschieben: {{name}}",
+      "remove": "Aus Gruppe entfernen",
+      "ungroup": "Tab-Gruppierung aufheben",
+      "collapse": "Gruppe {{name}} einklappen",
+      "expand": "Gruppe {{name}} ausklappen",
+      "name": "Gruppenname",
+      "color": "Gruppenfarbe",
+      "updateFailed": "Tab-Gruppen konnten nicht aktualisiert werden."
+    }
   },
   "contextMenu": {
     "copy": "Kopieren",
@@ -2100,7 +2246,8 @@
     "closeAllTabs": "Alle Tabs schließen",
     "openProjectFolder": "Projektordner öffnen",
     "openInNewWindow": "In neuem Fenster öffnen",
-    "copyLink": "Link kopieren"
+    "copyLink": "Link kopieren",
+    "copyModelId": "Modell-ID kopieren"
   },
   "menu": {
     "file": {
@@ -2244,6 +2391,10 @@
     "behindCommitsSyncHint": "Verwenden Sie Rebase von '{{branch}}', um zu synchronisieren"
   },
   "welcomeMessage": {
+    "firstAgent": {
+      "title": "Starte deinen ersten Agenten",
+      "description": "Wähle den Agentenmodus, gib eine Anweisung ein und sende sie."
+    },
     "title": "AiderDesk",
     "subtitle": "Ihr KI-gestützter Coding-Assistent",
     "features": {
@@ -2404,5 +2555,32 @@
     "actionNotAvailableInWorktree": "Diese Aktion ist im Worktree-Modus nicht verfügbar",
     "updateFromRemote": "Von '{{upstream}}' aktualisieren",
     "branchUpdated": "Zweig '{{branch}}' vom Remote aktualisiert"
+  },
+  "atlasCloud": {
+    "getApiKeyLink": "Atlas Cloud API-Schlüssel erhalten",
+    "apiKey": "API-Schlüssel"
+  },
+  "durability": {
+    "notices": {
+      "interrupted": "Die Tool-Ausführung wurde unterbrochen. Ihr Ergebnis ist unbekannt. Prüfen Sie den Zustand, bevor Sie es erneut versuchen.",
+      "finalizationInterrupted": "Die Tool-Ausführung wurde abgeschlossen, aber ihre finalisierte Ausgabe ist nicht verfügbar. Wiederholen Sie sie nicht nur, um die Ausgabe wiederherzustellen.",
+      "unavailable": "Das unterbrochene Tool ist nicht mehr verfügbar oder nicht mehr erlaubt.",
+      "argumentsChanged": "Die Wiederherstellung wurde gestoppt, da sich die Tool-Argumente geändert haben oder die Validierung fehlgeschlagen ist.",
+      "ownerChanged": "Die Wiederherstellung wurde gestoppt, da sich der Besitzer des Tools geändert hat.",
+      "identityConflict": "Ausführung verweigert: Diese Aufruf-Identität gehört zu einem anderen Vorgang."
+    },
+    "labels": {
+      "interrupted": "Unterbrochen",
+      "finalizationInterrupted": "Finalisierung unterbrochen",
+      "unavailable": "Nicht verfügbar",
+      "argumentsChanged": "Argumente geändert",
+      "ownerChanged": "Besitzer geändert",
+      "identityConflict": "Identitätskonflikt"
+    },
+    "recovery": {
+      "detailsTitle": "Bewahrte Ausgabe",
+      "noOutput": "Es wurde keine zusätzliche Ausgabe bewahrt."
+    },
+    "missingProfile": "Aufgabe kann nicht wiederhergestellt werden: Agentenprofil ist nicht verfügbar."
   }
 }

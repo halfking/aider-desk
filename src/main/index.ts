@@ -3,7 +3,7 @@ import { existsSync, statSync } from 'fs';
 
 import { compareBaseDirs, delay } from '@common/utils';
 import { ContextMenuParams } from '@common/types';
-import { electronApp, is, optimizer } from '@electron-toolkit/utils';
+import { electronApp, optimizer } from '@electron-toolkit/utils';
 import { app, BrowserWindow, dialog, Menu, session, shell } from 'electron';
 
 import icon from '../../build/icon.png?asset';
@@ -17,6 +17,8 @@ import { Store } from '@/store';
 import logger, { eventTransport } from '@/logger';
 import { initManagers } from '@/managers';
 import { createLoadRetryHandler, getDefaultProjectSettings, initPath } from '@/utils';
+import { getRendererTrustArgs, resolveRendererTarget } from '@/utils/renderer-trust';
+import { isSafeExternalUrl } from '@/utils/url-validation';
 import { WindowManager } from '@/window-manager';
 import { shutdown } from '@/shutdown';
 import { createRendererRecoveryHandler } from '@/utils/renderer-recovery';
@@ -38,7 +40,6 @@ const setupCustomMenu = (createWindowFn: () => void): void => {
       submenu: [
         {
           label: 'New Window',
-          accelerator: 'CmdOrCtrl+N',
           click: createWindowFn,
         },
         { type: 'separator' },
@@ -122,10 +123,11 @@ const setupCustomMenu = (createWindowFn: () => void): void => {
   Menu.setApplicationMenu(menu);
 };
 
-const initStore = async (): Promise<Store> => {
+const initStore = async () => {
   const store = new Store();
   await store.init(AIDER_DESK_DATA_DIR);
 
+  let addedProject = false;
   const args = process.argv.slice(app.isPackaged ? 1 : 2);
   if (args.length > 0) {
     const potentialDir = args[args.length - 1];
@@ -144,6 +146,7 @@ const initStore = async (): Promise<Store> => {
               settings: getDefaultProjectSettings(store, [], normalizedDir),
             },
           ]);
+          addedProject = true;
         } else {
           store.setOpenProjects(
             store.getOpenProjects().map((project) => ({
@@ -160,7 +163,7 @@ const initStore = async (): Promise<Store> => {
     }
   }
 
-  return store;
+  return { store, addedProject };
 };
 
 const initWindow = async (windowMgr: WindowManager, storeInstance: Store, projectToActivate?: string): Promise<BrowserWindow | undefined> => {
@@ -168,6 +171,7 @@ const initWindow = async (windowMgr: WindowManager, storeInstance: Store, projec
     return;
   }
   const lastWindowState = storeInstance.getWindowState();
+  const rendererTarget = resolveRendererTarget(join(__dirname, '../renderer/index.html'));
 
   const newWindow = new BrowserWindow({
     width: lastWindowState.width,
@@ -182,7 +186,24 @@ const initWindow = async (windowMgr: WindowManager, storeInstance: Store, projec
       sandbox: false,
       webSecurity: false,
       webviewTag: true,
+      additionalArguments: getRendererTrustArgs(rendererTarget),
     },
+  });
+
+  // Sanitize any <webview> created by the renderer: strip custom preload scripts,
+  // enforce isolation/webSecurity, and only allow safe http(s) or about:blank URLs
+  newWindow.webContents.on('will-attach-webview', (event, webPreferences, params) => {
+    delete webPreferences.preload;
+    webPreferences.nodeIntegration = false;
+    webPreferences.nodeIntegrationInSubFrames = false;
+    webPreferences.contextIsolation = true;
+    webPreferences.sandbox = true;
+    webPreferences.webSecurity = true;
+
+    if (params.src && params.src !== 'about:blank' && !isSafeExternalUrl(params.src)) {
+      logger.warn(`Blocked attaching webview with unsafe URL scheme: ${params.src}`);
+      event.preventDefault();
+    }
   });
 
   // Register window with window manager
@@ -199,7 +220,11 @@ const initWindow = async (windowMgr: WindowManager, storeInstance: Store, projec
   });
 
   newWindow.webContents.setWindowOpenHandler((details) => {
-    shell.openExternal(details.url);
+    if (isSafeExternalUrl(details.url)) {
+      void shell.openExternal(details.url);
+    } else {
+      logger.warn(`Blocked opening window with unsafe URL scheme: ${details.url}`);
+    }
     return { action: 'deny' };
   });
 
@@ -262,30 +287,16 @@ const initWindow = async (windowMgr: WindowManager, storeInstance: Store, projec
 
   // HMR for renderer base on electron-vite cli.
   // Load the remote URL for development or the local html file for production.
-  if (is.dev && process.env['ELECTRON_RENDERER_URL']) {
-    let url = process.env['ELECTRON_RENDERER_URL'];
-    // For HashRouter, query params must come after the hash: #/home?project=...
-    if (projectToActivate) {
-      url += `#/home?project=${encodeURIComponent(projectToActivate)}`;
-    }
-    try {
-      await newWindow.loadURL(url);
-    } catch (error) {
-      // transient failures (e.g. ERR_NETWORK_CHANGED) are retried by the did-fail-load handler
-      logger.warn(`Failed to load renderer URL: ${error instanceof Error ? error.message : String(error)}`);
-    }
-  } else {
-    // For production with HashRouter, append hash with query params
-    let url = `file://${join(__dirname, '../renderer/index.html')}`;
-    if (projectToActivate) {
-      url += `#/home?project=${encodeURIComponent(projectToActivate)}`;
-    }
-    try {
-      await newWindow.loadURL(url);
-    } catch (error) {
-      // transient failures (e.g. ERR_NETWORK_CHANGED) are retried by the did-fail-load handler
-      logger.warn(`Failed to load renderer: ${error instanceof Error ? error.message : String(error)}`);
-    }
+  let url = rendererTarget.url;
+  // For HashRouter, query params must come after the hash: #/home?project=...
+  if (projectToActivate) {
+    url += `#/home?project=${encodeURIComponent(projectToActivate)}`;
+  }
+  try {
+    await newWindow.loadURL(url);
+  } catch (error) {
+    // transient failures (e.g. ERR_NETWORK_CHANGED) are retried by the did-fail-load handler
+    logger.warn(`Failed to load renderer: ${error instanceof Error ? error.message : String(error)}`);
   }
 
   if (shutdown.isShuttingDown || newWindow.isDestroyed()) {
@@ -372,13 +383,17 @@ app.whenReady().then(async () => {
     }
 
     // Initialize store globally
-    store = await initStore();
+    const startup = await initStore();
+    store = startup.store;
 
     // Initialize window manager
     windowManager = new WindowManager();
 
     // Initialize managers (shared across all windows) — creates pythonInstaller
     const managers = await initManagers(store, windowManager);
+    if (startup.addedProject) {
+      managers.telemetryManager.captureFirstProjectAdded();
+    }
 
     try {
       // performStartUp is now non-blocking — it kicks off background installation

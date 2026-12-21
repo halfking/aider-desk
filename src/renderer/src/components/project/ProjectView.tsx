@@ -1,6 +1,6 @@
 import { AutonomyMode, InputHistoryData, ProjectStartMode, TaskCreatedData, TaskData, DefaultTaskState } from '@common/types';
 import { useTranslation } from 'react-i18next';
-import { Activity, startTransition, useCallback, useEffect, useOptimistic, useRef, useState } from 'react';
+import { Activity, startTransition, useCallback, useEffect, useOptimistic, useMemo, useRef, useState } from 'react';
 import { useLocalStorage } from '@reactuses/core';
 import { useHotkeys } from 'react-hotkeys-hook';
 import { clsx } from 'clsx';
@@ -42,6 +42,7 @@ import { useActiveAgentProfile } from '@/utils/agents';
 import { PaletteItem, PaletteItemType, useCommandPaletteStore } from '@/stores/commandPaletteStore';
 import { invokeAction, registerAction, unregisterAction } from '@/stores/actionsStore';
 import { FileEditorModal } from '@/components/Workspace/FileEditorModal';
+import { URL_PARAMS, encodeBaseDir, ROUTES } from '@/utils/routes';
 
 const MAX_MOUNTED_TASKS = 5;
 
@@ -493,6 +494,86 @@ export const ProjectView = ({ projectDir, isProjectActive = false, initialTaskId
     [optimisticTasks, activeTaskId, handleTaskSelect, switchToTaskByIndex],
   );
 
+  // Ctrl+Tab task cycling with browser-like behavior: the first press switches to the previous
+  // task, further presses while Ctrl is held keep stepping through the task list until released
+  const [isCtrlTabbing, setIsCtrlTabbing] = useState(false);
+  const [previousTaskId, setPreviousTaskId] = useState<string | null>(null);
+
+  const sortedVisibleTasks = useMemo(() => {
+    const allStates = new Set([...Object.values(DefaultTaskState)]);
+    return getSortedVisibleTasks(optimisticTasks, allStates, true);
+  }, [optimisticTasks]);
+
+  const cycleTask = useCallback(
+    (direction: number) => {
+      if (sortedVisibleTasks.length <= 1) {
+        return;
+      }
+      const currentIndex = sortedVisibleTasks.findIndex((task) => task.id === activeTaskId);
+      const nextIndex = (currentIndex + direction + sortedVisibleTasks.length) % sortedVisibleTasks.length;
+      const targetTask = sortedVisibleTasks[nextIndex];
+      if (targetTask && targetTask.id !== activeTaskId) {
+        handleTaskSelect(targetTask.id);
+      }
+      setPreviousTaskId(activeTaskId);
+    },
+    [sortedVisibleTasks, activeTaskId, handleTaskSelect],
+  );
+
+  useHotkeys(
+    TASK_HOTKEYS.CYCLE_NEXT_TASK,
+    (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (!isProjectActive) {
+        return;
+      }
+
+      setIsCtrlTabbing(true);
+      if (!isCtrlTabbing && previousTaskId && sortedVisibleTasks.some((task) => task.id === previousTaskId)) {
+        setPreviousTaskId(activeTaskId);
+        handleTaskSelect(previousTaskId);
+      } else {
+        cycleTask(1);
+      }
+    },
+    { scopes: 'task', keydown: true, keyup: false, enableOnFormTags: true, enableOnContentEditable: true },
+    [isProjectActive, isCtrlTabbing, previousTaskId, activeTaskId, sortedVisibleTasks, handleTaskSelect, cycleTask, TASK_HOTKEYS.CYCLE_NEXT_TASK],
+  );
+
+  useHotkeys(
+    TASK_HOTKEYS.CYCLE_PREV_TASK,
+    (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (!isProjectActive) {
+        return;
+      }
+
+      setIsCtrlTabbing(true);
+      if (!isCtrlTabbing && previousTaskId && sortedVisibleTasks.some((task) => task.id === previousTaskId)) {
+        setPreviousTaskId(activeTaskId);
+        handleTaskSelect(previousTaskId);
+      } else {
+        cycleTask(-1);
+      }
+    },
+    { scopes: 'task', keydown: true, keyup: false, enableOnFormTags: true, enableOnContentEditable: true },
+    [isProjectActive, isCtrlTabbing, previousTaskId, activeTaskId, sortedVisibleTasks, handleTaskSelect, cycleTask, TASK_HOTKEYS.CYCLE_PREV_TASK],
+  );
+
+  // Reset Ctrl+Tab state on Control key up
+  useEffect(() => {
+    const handleKeyUp = (e: globalThis.KeyboardEvent) => {
+      if (e.key === 'Control') {
+        setIsCtrlTabbing(false);
+      }
+    };
+
+    window.addEventListener('keyup', handleKeyUp);
+    return () => window.removeEventListener('keyup', handleKeyUp);
+  }, []);
+
   const handleToggleCollapse = useCallback(() => {
     setIsTaskBarCollapsed(!isTaskBarCollapsed);
   }, [isTaskBarCollapsed, setIsTaskBarCollapsed]);
@@ -909,6 +990,8 @@ export const ProjectView = ({ projectDir, isProjectActive = false, initialTaskId
           void handleUpdateTask(activeTaskId, { updatedAt: new Date().toISOString() });
         }
       },
+      'task.cycleNext': () => cycleTask(1),
+      'task.cyclePrev': () => cycleTask(-1),
     };
 
     for (const [id, handler] of Object.entries(actions)) {
@@ -940,6 +1023,7 @@ export const ProjectView = ({ projectDir, isProjectActive = false, initialTaskId
     optimisticTasks,
     customModes,
     setShowArchived,
+    cycleTask,
   ]);
 
   if (!projectSettings || !settingsLoaded) {
@@ -1026,7 +1110,13 @@ export const ProjectView = ({ projectDir, isProjectActive = false, initialTaskId
           </div>
           {(isEditorOpen || editorOpenFiles.length > 0) && (
             <Activity mode={isEditorOpen ? 'visible' : 'hidden'}>
-              <FileEditorModal baseDir={projectDir} activeTaskId={activeTaskId ?? undefined} onClose={() => closeEditor(projectDir)} />
+              <FileEditorModal
+                baseDir={projectDir}
+                activeTaskId={activeTaskId ?? undefined}
+                onClose={() => closeEditor(projectDir)}
+                openInWindowUrl={`#${ROUTES.FileEditor}?${URL_PARAMS.PROJECT}=${encodeBaseDir(projectDir)}`}
+                openInWindowTitle={t('fileEditor.title')}
+              />
             </Activity>
           )}
         </div>

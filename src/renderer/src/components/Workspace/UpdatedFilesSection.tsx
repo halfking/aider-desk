@@ -21,6 +21,7 @@ import { Tooltip } from '@/components/ui/Tooltip';
 import { ConfirmDialog } from '@/components/common/ConfirmDialog';
 import { useApi } from '@/contexts/ApiContext';
 import { useProjectSettings } from '@/contexts/ProjectSettingsContext';
+import { fetchTaskUpdatedFiles, setTaskUpdatedFiles, updateTaskUpdatedFiles, useTaskUpdatedFiles } from '@/stores/taskFilesStore';
 import { encodeBaseDir, ROUTES, URL_PARAMS } from '@/utils/routes';
 
 interface CommitGroup {
@@ -127,7 +128,8 @@ export const UpdatedFilesSectionComponent = ({
 
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
 
-  const [updatedFiles, setUpdatedFiles] = useState<UpdatedFile[]>([]);
+  const updatedFiles = useTaskUpdatedFiles(taskDir);
+
   const [expandedGroups, setExpandedGroups] = useState<string[]>([]);
   const [groupExpandedItems, setGroupExpandedItems] = useState<Record<string, string[]>>({});
   const [flatExpandedItems, setFlatExpandedItems] = useState<string[]>([]);
@@ -138,6 +140,7 @@ export const UpdatedFilesSectionComponent = ({
   const [fileToRevert, setFileToRevert] = useState<string | null>(null);
   const [isRevertingFile, setIsRevertingFile] = useState(false);
   const [addingFilesToGit, setAddingFilesToGit] = useState<Set<string>>(new Set());
+  const [isIgnoringAiderDesk, setIsIgnoringAiderDesk] = useState(false);
 
   const groupMode = projectSettings?.updatedFilesGroupMode ?? UpdatedFilesGroupMode.Flat;
   const isGrouped = groupMode === UpdatedFilesGroupMode.Grouped;
@@ -244,18 +247,17 @@ export const UpdatedFilesSectionComponent = ({
     }
   }, [commitGroups, commitGroups.length]);
 
-  const fetchUpdatedFiles = useCallback(async () => {
-    setIsLoadingUpdated(true);
-    try {
-      const files = await api.getUpdatedFiles(baseDir, taskId);
-      setUpdatedFiles(files);
-    } catch (error) {
-      // eslint-disable-next-line no-console
-      console.error('Failed to fetch updated files:', error);
-    } finally {
-      setIsLoadingUpdated(false);
-    }
-  }, [api, baseDir, taskId]);
+  const fetchUpdatedFiles = useCallback(
+    async (force = false) => {
+      setIsLoadingUpdated(true);
+      try {
+        await fetchTaskUpdatedFiles(api, baseDir, taskId, taskDir, force);
+      } finally {
+        setIsLoadingUpdated(false);
+      }
+    },
+    [api, baseDir, taskId, taskDir],
+  );
 
   useEffect(() => {
     void fetchUpdatedFiles();
@@ -263,17 +265,17 @@ export const UpdatedFilesSectionComponent = ({
 
   useEffect(() => {
     const unsubscribe = api.addUpdatedFilesUpdatedListener(baseDir, taskDir, (data) => {
-      setUpdatedFiles(data.files);
+      setTaskUpdatedFiles(data.taskId ?? taskId, taskDir, data.files);
     });
     return () => {
       unsubscribe();
     };
-  }, [api, baseDir, taskDir]);
+  }, [api, baseDir, taskDir, taskId]);
 
   const handleRefreshUpdatedFiles = useCallback(async () => {
     setIsRefreshingUpdated(true);
     try {
-      await fetchUpdatedFiles();
+      await fetchUpdatedFiles(true);
     } catch (error) {
       // eslint-disable-next-line no-console
       console.error('Failed to refresh updated files:', error);
@@ -286,12 +288,25 @@ export const UpdatedFilesSectionComponent = ({
     const newMode = isGrouped ? UpdatedFilesGroupMode.Flat : UpdatedFilesGroupMode.Grouped;
     try {
       await saveProjectSettings({ updatedFilesGroupMode: newMode });
-      await fetchUpdatedFiles();
+      await fetchUpdatedFiles(true);
     } catch (error) {
       // eslint-disable-next-line no-console
       console.error('Failed to update group mode:', error);
     }
   }, [saveProjectSettings, isGrouped, fetchUpdatedFiles]);
+
+  const handleIgnoreAiderDeskDir = useCallback(async () => {
+    setIsIgnoringAiderDesk(true);
+    try {
+      await api.ignoreAiderDeskDir(baseDir, taskId);
+      await fetchUpdatedFiles(true);
+    } catch (error) {
+      // eslint-disable-next-line no-console
+      console.error('Failed to add .aider-desk/ to .gitignore:', error);
+    } finally {
+      setIsIgnoringAiderDesk(false);
+    }
+  }, [api, baseDir, taskId, fetchUpdatedFiles]);
 
   const handleFileDiffClick = useCallback((file: UpdatedFile) => {
     setDiffModalSelectedFile(file);
@@ -302,7 +317,9 @@ export const UpdatedFilesSectionComponent = ({
     async (filePath: string) => {
       // Optimistically mark the file as tracked; authoritative data arrives via the updatedFilesUpdated event
       const previousFile = updatedFiles.find((file) => normalizePath(file.path) === normalizePath(filePath));
-      setUpdatedFiles((prev) => prev.map((file) => (normalizePath(file.path) === normalizePath(filePath) ? { ...file, isUntracked: false } : file)));
+      updateTaskUpdatedFiles(taskDir, (prev) =>
+        prev.map((file) => (normalizePath(file.path) === normalizePath(filePath) ? { ...file, isUntracked: false } : file)),
+      );
       setAddingFilesToGit((prev) => new Set(prev).add(filePath));
       try {
         await api.addFileToGit(baseDir, taskId, filePath);
@@ -310,7 +327,7 @@ export const UpdatedFilesSectionComponent = ({
         // eslint-disable-next-line no-console
         console.error('Failed to add file to Git:', error);
         if (previousFile) {
-          setUpdatedFiles((prev) => prev.map((file) => (normalizePath(file.path) === normalizePath(filePath) ? previousFile : file)));
+          updateTaskUpdatedFiles(taskDir, (prev) => prev.map((file) => (normalizePath(file.path) === normalizePath(filePath) ? previousFile : file)));
         }
       } finally {
         setAddingFilesToGit((prev) => {
@@ -320,7 +337,43 @@ export const UpdatedFilesSectionComponent = ({
         });
       }
     },
-    [api, baseDir, taskId, updatedFiles],
+    [api, baseDir, taskId, taskDir, updatedFiles],
+  );
+
+  const getStageableFilesInFolder = useCallback(
+    (folderPath: string) => {
+      const normalizedFolder = normalizePath(folderPath);
+      return updatedFiles.filter((file) => !file.commitHash && file.isUntracked && normalizePath(file.path).startsWith(`${normalizedFolder}/`));
+    },
+    [updatedFiles],
+  );
+
+  const handleAddFolderToGit = useCallback(
+    async (folderPath: string) => {
+      const stageableFiles = getStageableFilesInFolder(folderPath);
+      if (stageableFiles.length === 0) {
+        return;
+      }
+
+      // Optimistically mark all folder files as tracked; authoritative data arrives via the updatedFilesUpdated event
+      const previousFiles = new Map(stageableFiles.map((file) => [normalizePath(file.path), file]));
+      updateTaskUpdatedFiles(taskDir, (prev) => prev.map((file) => (previousFiles.has(normalizePath(file.path)) ? { ...file, isUntracked: false } : file)));
+      setAddingFilesToGit((prev) => new Set(prev).add(folderPath));
+      try {
+        await api.addFileToGit(baseDir, taskId, folderPath);
+      } catch (error) {
+        // eslint-disable-next-line no-console
+        console.error('Failed to add folder to Git:', error);
+        updateTaskUpdatedFiles(taskDir, (prev) => prev.map((file) => previousFiles.get(normalizePath(file.path)) ?? file));
+      } finally {
+        setAddingFilesToGit((prev) => {
+          const next = new Set(prev);
+          next.delete(folderPath);
+          return next;
+        });
+      }
+    },
+    [api, baseDir, taskId, taskDir, getStageableFilesInFolder],
   );
 
   const handleRevertFile = useCallback((filePath: string) => {
@@ -487,6 +540,9 @@ export const UpdatedFilesSectionComponent = ({
                               os={os}
                               onFileDiffClick={handleFileDiffClick}
                               onAddFileToGit={isUncommitted ? handleAddFileToGit : undefined}
+                              onAddFolderToGit={isUncommitted ? handleAddFolderToGit : undefined}
+                              onIgnoreAiderDeskDir={isUncommitted ? handleIgnoreAiderDeskDir : undefined}
+                              isIgnoringAiderDesk={isIgnoringAiderDesk}
                               addingFilesToGit={addingFilesToGit}
                               onRevertFile={isUncommitted ? handleRevertFile : noopRevertFile}
                               onDropFile={dropFile}
@@ -509,6 +565,9 @@ export const UpdatedFilesSectionComponent = ({
                         os={os}
                         onFileDiffClick={handleFileDiffClick}
                         onAddFileToGit={handleAddFileToGit}
+                        onAddFolderToGit={handleAddFolderToGit}
+                        onIgnoreAiderDeskDir={handleIgnoreAiderDeskDir}
+                        isIgnoringAiderDesk={isIgnoringAiderDesk}
                         addingFilesToGit={addingFilesToGit}
                         onRevertFile={handleRevertFile}
                         onDropFile={dropFile}

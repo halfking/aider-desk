@@ -18,7 +18,6 @@ import { GitManager, GitAskpassManager } from '@/git';
 import { MemoryManager } from '@/memory/memory-manager';
 import { ExtensionManager } from '@/extensions/extension-manager';
 import { Store } from '@/store';
-import { SERVER_PORT } from '@/constants';
 import logger, { initEventLogging } from '@/logger';
 import { NetworkManager } from '@/network-manager';
 import { EventsHandler } from '@/events-handler';
@@ -28,6 +27,7 @@ import { startEventLoopMonitor, stopEventLoopMonitor } from '@/diagnostics';
 
 export interface ManagersResult {
   eventsHandler: EventsHandler;
+  telemetryManager: TelemetryManager;
   serverController: ServerController;
   cleanup: () => Promise<void>;
   modelManager: ModelManager;
@@ -69,12 +69,21 @@ export const initManagers = async (store: Store, windowManager?: WindowManager):
   const pythonInstaller = new PythonDependenciesInstaller(eventManager);
 
   // Initialize model manager
+  const existingProviderIds = new Set(store.getProviders().map((provider) => provider.id));
   const modelManager = new ModelManager(store, eventManager, networkManager);
 
   const telemetryManager = new TelemetryManager(store, modelManager);
-  telemetryManager.init().catch((error) => {
-    logger.error('[Telemetry] Telemetry initialization failed, continuing without analytics:', error);
-  });
+  const detectedProvider = store.getProviders().find((provider) => !provider.disabled && !existingProviderIds.has(provider.id));
+  void telemetryManager
+    .init()
+    .then(() => {
+      if (detectedProvider) {
+        telemetryManager.captureFirstProviderConfigured(detectedProvider.provider.name);
+      }
+    })
+    .catch((error) => {
+      logger.error('[Telemetry] Telemetry initialization failed, continuing without analytics:', error);
+    });
 
   // Initialize data manager
   const dataManager = new DataManager();
@@ -169,11 +178,11 @@ export const initManagers = async (store: Store, windowManager?: WindowManager):
   const serverController = new ServerController(httpServer, projectManager, eventsHandler, store, pythonInstaller);
 
   // Initialize connector manager with the server
-  const connectorManager = new ConnectorManager(httpServer, projectManager, eventManager, store, eventsHandler);
+  const connectorManager = new ConnectorManager(httpServer, projectManager, eventManager, store, eventsHandler, () => serverController.isEnabled());
+  serverController.setOnServerStopped(() => connectorManager.disconnectNonConnectorClients());
 
   // Start listening
-  httpServer.listen(SERVER_PORT);
-  logger.info(`AiderDesk headless server listening on http://localhost:${SERVER_PORT}`);
+  await serverController.listen();
 
   let cleanupPromise: Promise<void> | undefined;
   const performCleanup = async (): Promise<void> => {
@@ -245,6 +254,7 @@ export const initManagers = async (store: Store, windowManager?: WindowManager):
 
   return {
     eventsHandler,
+    telemetryManager,
     serverController,
     cleanup,
     modelManager,

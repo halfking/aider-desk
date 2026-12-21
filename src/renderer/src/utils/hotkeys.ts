@@ -1,6 +1,6 @@
 import { HotkeyConfig } from '@common/types';
 
-export const DEFAULT_HOTKEY_CONFIG: HotkeyConfig = {
+export const DEFAULT_HOTKEY_CONFIG = {
   projectHotkeys: {
     closeProject: 'mod+w',
     newProject: 'mod+t',
@@ -16,8 +16,6 @@ export const DEFAULT_HOTKEY_CONFIG: HotkeyConfig = {
     switchProject7: 'alt+7,meta+7',
     switchProject8: 'alt+8,meta+8',
     switchProject9: 'alt+9,meta+9',
-    cycleNextProject: 'ctrl+tab',
-    cyclePrevProject: 'ctrl+shift+tab',
     openEditor: 'mod+e',
   },
   taskHotkeys: {
@@ -30,9 +28,13 @@ export const DEFAULT_HOTKEY_CONFIG: HotkeyConfig = {
     switchTask7: 'ctrl+7',
     switchTask8: 'ctrl+8',
     switchTask9: 'ctrl+9',
+    cycleNextTask: 'ctrl+tab',
+    cyclePrevTask: 'ctrl+shift+tab',
     focusPrompt: 'mod+l',
     newTask: 'mod+shift+t',
     closeTask: 'mod+shift+w',
+    cycleMessageViewMode: 'mod+alt+v',
+    toggleMessageStyle: 'mod+alt+s',
   },
   gitHotkeys: {
     pull: 'mod+shift+u',
@@ -51,8 +53,9 @@ export const DEFAULT_HOTKEY_CONFIG: HotkeyConfig = {
   dialogHotkeys: {
     browseFolder: 'mod+b',
     commandPalette: 'mod+shift+p',
+    commandPaletteFiles: 'ctrl+n',
   },
-};
+} satisfies HotkeyConfig;
 
 export const getHotkeys = (config?: HotkeyConfig) => {
   const mergedConfig: HotkeyConfig = {
@@ -92,8 +95,6 @@ export const getHotkeys = (config?: HotkeyConfig) => {
       USAGE_DASHBOARD: pj.usageDashboard || pjDef.usageDashboard,
       MODEL_LIBRARY: pj.modelLibrary || pjDef.modelLibrary,
       SETTINGS: pj.settings || pjDef.settings,
-      CYCLE_NEXT_PROJECT: pj.cycleNextProject || pjDef.cycleNextProject,
-      CYCLE_PREV_PROJECT: pj.cyclePrevProject || pjDef.cyclePrevProject,
       OPEN_EDITOR: pj.openEditor || pjDef.openEditor,
       SWITCH_PROJECT_1: pj.switchProject1 || pjDef.switchProject1,
       SWITCH_PROJECT_2: pj.switchProject2 || pjDef.switchProject2,
@@ -115,9 +116,13 @@ export const getHotkeys = (config?: HotkeyConfig) => {
       SWITCH_TASK_7: tk.switchTask7 || tkDef.switchTask7,
       SWITCH_TASK_8: tk.switchTask8 || tkDef.switchTask8,
       SWITCH_TASK_9: tk.switchTask9 || tkDef.switchTask9,
+      CYCLE_NEXT_TASK: tk.cycleNextTask || tkDef.cycleNextTask,
+      CYCLE_PREV_TASK: tk.cyclePrevTask || tkDef.cyclePrevTask,
       FOCUS_PROMPT: tk.focusPrompt || tkDef.focusPrompt,
       NEW_TASK: tk.newTask || tkDef.newTask,
       CLOSE_TASK: tk.closeTask || tkDef.closeTask,
+      CYCLE_MESSAGE_VIEW_MODE: tk.cycleMessageViewMode ?? tkDef.cycleMessageViewMode,
+      TOGGLE_MESSAGE_STYLE: tk.toggleMessageStyle ?? tkDef.toggleMessageStyle,
     },
     GIT_HOTKEYS: {
       PULL: gh.pull || ghDef.pull,
@@ -136,6 +141,7 @@ export const getHotkeys = (config?: HotkeyConfig) => {
     DIALOG_HOTKEYS: {
       BROWSE_FOLDER: dk.browseFolder || dkDef.browseFolder,
       COMMAND_PALETTE: dk.commandPalette || dkDef.commandPalette,
+      COMMAND_PALETTE_FILES: dk.commandPaletteFiles ?? dkDef.commandPaletteFiles,
     },
   };
 };
